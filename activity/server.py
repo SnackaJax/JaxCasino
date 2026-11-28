@@ -573,8 +573,6 @@ class ActivityServer:
             web.get("/ws/poker", self.poker.websocket),
             web.get("/blackjack", self.blackjack_page),
             web.get("/ws/blackjack", self.blackjack.websocket),
-            web.get("/terms", self.terms_page),       # linked from the Discord Developer Portal
-            web.get("/privacy", self.privacy_page),
             web.get("/api/config", self.api_config),
             web.post("/api/token", self.api_token),
             web.post("/api/start-game", self.api_start_game),
@@ -627,12 +625,6 @@ class ActivityServer:
     # ------------------------------------------------------------------ http
     async def lobby(self, request: web.Request) -> web.StreamResponse:
         return web.FileResponse(STATIC / "lobby.html")
-
-    async def terms_page(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "terms.html")
-
-    async def privacy_page(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "privacy.html")
 
     async def index(self, request: web.Request) -> web.StreamResponse:
         return web.FileResponse(STATIC / "index.html")

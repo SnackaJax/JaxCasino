@@ -1015,6 +1015,9 @@ function renderControls(st) {
     const free = st.seats.some((s) => !s);
     $('sitBtn').classList.toggle('hidden', !!me || !free);
     $('leaveBtn').classList.toggle('hidden', !me);
+    // after leaving mid-round the same button takes the leave back ("Stay at table")
+    leavingNow = st.seats.some((s) => s && s.id === myId && s.leaving);
+    if (!leaveArmed) $('leaveBtn').textContent = leavingNow ? 'Stay at table' : 'Leave table';
     $('backBtn').classList.toggle('hidden', !!me);
     let text = '';
     const turnSeat = st.turn ? st.seats[st.turn.seat] : null;
@@ -1100,13 +1103,15 @@ $('sitBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type
 // with hands in play, Leave takes a second tap: the first one only arms it for a few seconds (a stray tap mid-round
 // used to make every hand stand and take the player off the table)
 let leaveArmed = null;
+let leavingNow = false;
 function disarmLeave() {
   clearTimeout(leaveArmed); leaveArmed = null;
   $('leaveBtn').classList.remove('btn-leave');
-  $('leaveBtn').textContent = 'Leave table';
+  $('leaveBtn').textContent = leavingNow ? 'Stay at table' : 'Leave table';
 }
 $('leaveBtn').addEventListener('click', () => {
   unlock(); sfx.click();
+  if (leavingNow) { disarmLeave(); send({ type: 'stay' }); return; }
   const inPlay = T && T.phase !== 'betting' && T.seats.some((s) => s && s.id === myId && s.hands.length && !s.leaving);
   if (inPlay && !leaveArmed) {
     $('leaveBtn').classList.add('btn-leave');

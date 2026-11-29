@@ -28,7 +28,7 @@ Websocket /ws/blackjack. The page sends:
   {"type": "join", "session", "instance_id", "guild_id"}     first message
   {"type": "create", "min_bet": int, "max_players": int}    open a table and sit at it
   {"type": "watch", "table": id | null}                     look at a table (or back to the room list)
-  {"type": "sit", "seat": int | null} / {"type": "leave", "seat"?}   at the table you're watching
+  {"type": "sit", "seat": int | null} / {"type": "leave", "seat"?} / {"type": "stay"}   at the table you're watching
   {"type": "bet", "amount": int, "spot": "main"|"pp"|"t3", "seat"?} / "clear" / "rebet" / "double_bet" / "ready"
 A player can sit at any number of the free seats of a table, each with its own bets and hands. "seat" picks which of
 their seats a message is for; without it, "bet" goes to their first seat and the others are for all their seats.
@@ -459,6 +459,18 @@ class Table:
                 self.check_bets_left()
             await self.push()
         return "You left the table."
+
+    async def cancel_leave(self, seats: list[Seat]) -> str:
+        """Takes back a Leave: the seats stay. Hands that already stood stay stood; hands not yet played get their turn."""
+        back = [s for s in seats if s.leaving]
+        if not back:
+            raise Rejected("You're not leaving this table.")
+        for s in back:
+            s.leaving = False
+            s.timeouts = 0
+        self.note(f"{back[0].name} stays at the table")
+        await self.push()
+        return "You're staying at the table."
 
     # ---------------------------------------------------------------- betting
     def check_bets_left(self) -> None:
@@ -1059,7 +1071,7 @@ class Room:
             await self.push_room()
         elif kind == "chat":
             await self.chat(v, msg.get("id"))
-        elif kind in ("sit", "leave", "bet", "clear", "rebet", "double_bet", "ready", "act", "pre"):
+        elif kind in ("sit", "leave", "stay", "bet", "clear", "rebet", "double_bet", "ready", "act", "pre"):
             t = self.tables.get(v.watching) if v.watching is not None else None
             if t is None:
                 raise Rejected("Open a table first.")
@@ -1080,6 +1092,9 @@ class Room:
                 seat = seats[0]
                 if kind == "leave":
                     text = await t.leave_seats(seats)
+                    await self.to_user(v.user_id, {"type": "notice", "message": text})
+                elif kind == "stay":
+                    text = await t.cancel_leave(seats)
                     await self.to_user(v.user_id, {"type": "notice", "message": text})
                 elif kind == "bet":
                     amount, spot = bignum.json_int(msg.get("amount")), msg.get("spot", "main")

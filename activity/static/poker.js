@@ -626,6 +626,8 @@ function renderControls(st) {
     $('sitBtn').disabled = st.buy_in > balance;
     $('startBtn').classList.toggle('hidden', !(seated && st.host === myId && st.phase === 'waiting' && st.hand_no === 0 && st.seats.length >= 2));
     $('leaveBtn').classList.toggle('hidden', !seated);
+    // after leaving mid-hand the same button takes the leave back
+    $('leaveBtn').textContent = me && me.leaving ? 'Stay at table' : 'Leave table';
     $('backBtn').classList.toggle('hidden', seated);
     let text = '';
     if (st.phase === 'playing' && st.turn >= 0 && st.seats[st.turn]) text = `${st.seats[st.turn].name} is thinking…`;
@@ -651,7 +653,11 @@ $('raiseBtn').addEventListener('click', () => {
 });
 $('sitBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'sit' }); });
 $('startBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'start' }); });
-$('leaveBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'leave' }); });
+$('leaveBtn').addEventListener('click', () => {
+  unlock(); sfx.click();
+  const me = T && T.you >= 0 ? T.seats[T.you] : null;
+  send({ type: me && me.leaving ? 'stay' : 'leave' });
+});
 $('backBtn').addEventListener('click', () => { sfx.click(); send({ type: 'watch', table: null }); });
 
 // ================================================================== animations

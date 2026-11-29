@@ -9,7 +9,7 @@ Websocket /ws/poker. The page sends:
   {"type": "join", "session", "instance_id", "guild_id"}     first message
   {"type": "create", "buy_in": int, "max_players": int}     open a table and sit at it
   {"type": "watch", "table": id | null}                     look at a table (or back to the room list)
-  {"type": "sit"} / {"type": "leave"} / {"type": "start"}   at the table you're watching
+  {"type": "sit"} / {"type": "leave"} / {"type": "stay"} / {"type": "start"}   at the table you're watching
   {"type": "act", "action": "fold"|"check_call"|"raise"|"allin", "to": int}
 The server sends "welcome", "room" (the list of tables), "table" (the table you're watching, with your own cards
 and an "event" describing what just happened, for the page's animations), "me" (balance), "error" and "fatal".
@@ -319,6 +319,16 @@ class Table:
         else:
             await self.push()
         return f"You left the table and got {stack:,} back."
+
+    async def cancel_leave(self, seat: Seat) -> str:
+        """Takes back a Leave: the seat stays for the next hand (a hand already folded stays folded)."""
+        if not seat.leaving:
+            raise Rejected("You're not leaving this table.")
+        seat.leaving = False
+        seat.timeouts = 0
+        self.note(f"{seat.name} stays at the table")
+        await self.push()
+        return "You're staying at the table."
 
     # ---------------------------------------------------------------- hand flow
     async def start_hand(self) -> None:
@@ -766,7 +776,7 @@ class Room:
             v.watching = tid
             await self.push_view(v.user_id)
             await self.push_room()
-        elif kind in ("sit", "leave", "start", "act"):
+        elif kind in ("sit", "leave", "stay", "start", "act"):
             t = self.tables.get(v.watching) if v.watching is not None else None
             if t is None:
                 raise Rejected("Open a table first.")
@@ -783,6 +793,11 @@ class Room:
                         raise Rejected("You're not sitting at this table.")
                     msg_text = await t.request_leave(seat)
                     await self.to_user(v.user_id, {"type": "notice", "message": msg_text})
+                elif kind == "stay":
+                    seat = t.seat_of(v.user_id)
+                    if seat is None:
+                        raise Rejected("You're not sitting at this table.")
+                    await self.to_user(v.user_id, {"type": "notice", "message": await t.cancel_leave(seat)})
                 elif kind == "start":
                     if v.user_id != t.host_id:
                         raise Rejected("Only the table's host can start the game.")

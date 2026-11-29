@@ -1,7 +1,7 @@
 """Multiplayer blackjack inside the Discord Activity: several players at one table, each against the dealer.
 
 The rules are the same as /blackjack in chat (cogs/blackjack.py): a 6-deck shoe, the dealer stands on all 17s,
-blackjack pays 3:2, double on any two cards, split pairs up to 4 hands (split aces get one card each), and the
+blackjack pays 3:2, double on any two cards, split pairs up to 10 hands (split aces get one card each), and the
 dealer's face-up card comes from the same shoe rule (cogs.blackjack.draw_upcard). The chat game deals every player
 from a shoe of their own that's dealt down to RESHUFFLE_AT like a table's, so both ways of playing have the same odds.
 

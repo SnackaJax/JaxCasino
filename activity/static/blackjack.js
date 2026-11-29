@@ -408,6 +408,7 @@ let spotEls = [];          // per seat spot: { root, circle, stack, amt, plate, 
 const cardEls = new Map(); // 'd:0', 's:<seat>:<hand>:<card>' -> card element
 const totalEls = new Map();// 't:<seat>:<hand>' -> total badge
 const stampEls = new Map();// 'r:<seat>:<hand>' -> result stamp
+const railEls = new Map(); // 'c:<seat>:<hand>' -> a hand's total on a seat's rail, 'n:<seat>' -> which hand is in focus
 const stackShown = [];     // per seat: the amount its chip stack shows
 
 function cardHtml(c) {
@@ -609,14 +610,75 @@ const resizer = new ResizeObserver(() => {
 resizer.observe(area);
 if (document.fonts) document.fonts.ready.then(() => layout());
 
-// where each hand of a seat goes: split hands side by side, smaller cards the more hands there are
-function handGeom(seat, k) {
+// Where each hand of a seat goes: split hands side by side, smaller cards the more hands there are. From RAIL_FROM
+// hands on (a seat can split up to 10) side by side gets too small, so only the hand in focus is laid out, and every
+// hand gets a small total in the "rail" between it and the circle, in up to two rows. The other hands' cards wait
+// (invisible) on their rail total: a card dealt to one of them flies there, and a hand coming into focus grows out
+// of it. `order` is a hand's place from left to right (the rail's two rows would mix them up).
+const RAIL_FROM = 5;
+// half the felt's width at height y (it's the bottom half of an ellipse)
+const feltHalf = (y) => G.frx * Math.sqrt(Math.max(0, 1 - (y / G.feltH) ** 2));
+function railGeom(seat, k) {
+  const [sx, sy] = G.seats[seat] || [0, 0];
+  // as wide as split hands may spread, or wider (up to 180px) where the seats beside it are higher or lower
+  let half = 90;
+  for (const n of [seat - 1, seat + 1]) {
+    const p = G.seats[n];
+    if (p && Math.abs(p[1] - sy) < G.R * 2 + G.cw * 1.6) half = Math.min(half, Math.abs(p[0] - sx) - G.sw * 0.675 - 4);
+  }
+  const width = Math.max(G.sw * 1.35, half * 2);
+  const h = G.compact ? 15 : 17, gap = 3;
+  const bottom = sy - G.R - 2 - h / 2;
+  const build = (perRow) => {
+    const pitch = Math.min(30, width / perRow), rows = Math.ceil(k / perRow);
+    const chips = Array.from({ length: k }, (_, j) => {
+      const r = Math.floor(j / perRow), inRow = Math.min(perRow, k - r * perRow);
+      return { x: sx + ((j % perRow) - (inRow - 1) / 2) * pitch, y: bottom - (rows - 1 - r) * (h + gap), w: pitch - 3, h };
+    });
+    // an end seat's rail can reach past the edge of the felt (half an ellipse): then it moves in towards the middle
+    let dx = 0;
+    for (const c of chips) {
+      const room = feltHalf(c.y) - 10;
+      dx = Math.max(dx, G.cx - room - (c.x - c.w / 2));
+      dx = Math.min(dx, G.cx + room - (c.x + c.w / 2));
+    }
+    for (const c of chips) c.x += dx;
+    return { chips, top: bottom - (rows - 1) * (h + gap) - h / 2, moved: Math.abs(dx) / pitch };
+  };
+  // one row when the totals fit in it at a readable size and it stays roughly over its seat, else two
+  const one = width / k >= 24 ? build(k) : null;
+  return one && one.moved <= 1 ? one : build(Math.ceil(k / 2));
+}
+function handGeom(seat, k, focus = 0) {
   const [sx, sy] = G.seats[seat] || [0, 0];
   k = Math.max(1, k);
+  if (k >= RAIL_FROM) {
+    const rail = railGeom(seat, k);
+    const cwS = G.cw * 0.95;
+    const baseY = rail.top - 5 - cwS * 0.7;
+    return rail.chips.map((c, j) => ({ ...(j === focus ? { hx: sx, baseY, cwS } : { hx: c.x, baseY: c.y, cwS: c.w * 0.8, tucked: true }),
+      order: sx + (j - (k - 1) / 2) * 0.01, chip: c }));
+  }
   let cwS = G.cw * (k === 1 ? 1 : k === 2 ? 0.82 : 0.66);
   const spread = k === 1 ? 0 : Math.min(cwS * 1.65, (G.sw * 1.35) / k);
   if (k > 1) cwS = Math.min(cwS, spread * 0.86);
-  return Array.from({ length: k }, (_, j) => ({ hx: sx + (j - (k - 1) / 2) * spread, baseY: sy - G.R - 6 - cwS * 0.7, cwS }));
+  return Array.from({ length: k }, (_, j) => { const hx = sx + (j - (k - 1) / 2) * spread; return { hx, baseY: sy - G.R - 6 - cwS * 0.7, cwS, order: hx }; });
+}
+// Which hand of a seat with a rail is in focus: one tapped on the rail (for a moment), else the hand being played,
+// else the next one to play, else (all played) the last one.
+const peeks = new Map();   // seat → { hand, timer }
+function focusOf(st, si) {
+  const s = st.seats[si], k = s ? s.hands.length : 0;
+  if (k < RAIL_FROM) return 0;
+  const p = peeks.get(si);
+  if (p && p.hand < k) return p.hand;
+  if (st.turn && st.turn.seat === si) return st.turn.hand;
+  const j = s.hands.findIndex((h) => !h.done);
+  return j >= 0 ? j : k - 1;
+}
+function endPeeks() {
+  for (const p of peeks.values()) clearTimeout(p.timer);
+  peeks.clear();
 }
 // How far each card of a hand sits above the one before: a fifth of a card, but less on a long hand that would
 // otherwise run off the top of the table (the end seats sit high up), so the top card and its total stay in view.
@@ -635,10 +697,14 @@ function cardSpots(st) {
     rot: wobble(i, 1, 9) * 0.5, card: c, seat: -1, hand: 0, i }));
   st.seats.forEach((s, si) => {
     if (!s || !s.hands.length) return;
-    const geo = handGeom(si, s.hands.length);
+    const geo = handGeom(si, s.hands.length, focusOf(st, si));
     s.hands.forEach((h, j) => {
       const g = geo[j], m = h.cards.length, rise = handRise(g, m);
       h.cards.forEach((c, i) => {
+        if (g.tucked) {   // waiting on its rail total, out of sight
+          out.push({ key: `s:${si}:${j}:${i}`, x: g.hx, y: g.baseY, w: g.cwS, rot: 0, card: c, seat: si, hand: j, i, tucked: true });
+          return;
+        }
         const sideways = h.doubled && i === 2;   // a doubled hand's card lies across the others
         out.push({ key: `s:${si}:${j}:${i}`, x: g.hx + (i - (m - 1) / 2) * g.cwS * 0.3 + (sideways ? g.cwS * 0.1 : 0),
           y: g.baseY - i * rise - (sideways ? g.cwS * 0.1 : 0), w: g.cwS,
@@ -682,6 +748,7 @@ function renderCards(st, opts = {}) {
     if (fresh) { el = makeCard(); el.classList.add('instant'); cardEls.set(p.key, el); layer.appendChild(el); }
     if (opts.instant) el.classList.add('instant');
     placeCard(el, p);
+    el.classList.toggle('tucked', !!p.tucked);
     const hidden = opts.hidden && opts.hidden.has(p.key);
     el.classList.toggle('gone', !!hidden);
     if (!hidden) setCard(el, p.card, !!p.card);
@@ -701,14 +768,29 @@ function renderCards(st, opts = {}) {
 }
 // hand totals above every hand (soft hands show both counts) and the result stamps
 function renderBadges(st, opts = {}) {
-  const want = new Map(), stamps = new Map();
+  const want = new Map(), stamps = new Map(), rails = new Map();
   const hiddenHand = (si, j) => opts.hidden && [...opts.hidden].some((k) => k.startsWith(si < 0 ? 'd:' : `s:${si}:${j}:`));
   st.seats.forEach((s, si) => {
     if (!s || !s.hands.length) return;
-    const geo = handGeom(si, s.hands.length);
+    const focus = focusOf(st, si);
+    const geo = handGeom(si, s.hands.length, focus);
     s.hands.forEach((h, j) => {
-      if (!h.cards.length || hiddenHand(si, j)) return;
-      const g = geo[j], m = h.cards.length, rise = handRise(g, m);
+      const g = geo[j];
+      if (g.chip) {   // this seat has a rail: every hand's total on it, coloured by how the hand stands
+        const c = g.chip, hid = hiddenHand(si, j);
+        const res = h.result && (st.phase === 'settle' || h.result === 'bust' || h.result === 'blackjack') && !opts.noStamps ? h.result : '';
+        rails.set(`c:${si}:${j}`, { x: c.x, y: c.y, text: hid || !h.cards.length ? '·' : h.result === 'blackjack' ? 'BJ' : String(h.total),
+          cls: (j === focus ? 'on' : '') + (res ? ` ${res}` : h.total > 21 && !hid ? ' bust' : h.done ? ' done' : '')
+            + (h.pre && st.phase === 'playing' && !h.done ? ` pre-${h.pre}` : ''), w: c.w, h: c.h });
+      }
+      if (g.tucked || !h.cards.length || hiddenHand(si, j)) return;
+      const m = h.cards.length, rise = handRise(g, m);
+      if (g.chip) {   // which hand of how many, beside the focused hand
+        // right of the hand, or left of it where that would run off the felt
+        const y = g.baseY + g.cwS * 0.45, off = g.cwS * (0.5 + (m - 1) * 0.15) + 20;
+        const x = g.hx + off + 18 > G.cx + feltHalf(y) - 6 ? g.hx - g.cwS * (0.5 + (m - 1) * 0.15) - 20 : g.hx + off;
+        rails.set(`n:${si}`, { x, y, text: `${j + 1}/${s.hands.length}`, cls: 'tag' });
+      }
       const topY = g.baseY - (m - 1) * rise - g.cwS * 0.7 - 10;
       const bj = h.result === 'blackjack';
       want.set(`t:${si}:${j}`, { x: g.hx, y: topY, text: bj ? 'BJ' : h.soft ? `${h.total - 10}/${h.total}` : String(h.total),
@@ -726,7 +808,8 @@ function renderBadges(st, opts = {}) {
     for (const [k, b] of wantMap) {
       let el = map.get(k);
       const fresh = !el;
-      if (fresh) { el = document.createElement('div'); layer.appendChild(el); map.set(k, el); }
+      if (fresh) { el = document.createElement('div'); el.dataset.k = k; layer.appendChild(el); map.set(k, el); }
+      if (b.w) { put(el, 'width', `${b.w.toFixed(1)}px`); put(el, 'height', `${b.h}px`); }
       const className = `${cls} ${b.cls}`;
       if (el.textContent !== b.text || fresh) {
         el.textContent = b.text;
@@ -739,6 +822,7 @@ function renderBadges(st, opts = {}) {
   };
   sync(totalEls, want, 'total');
   sync(stampEls, stamps, 'stamp');
+  sync(railEls, rails, 'rail');
   // the dealer's total, right of the dealer's cards
   const dt = $('dealerTotal');
   const d = st.dealer;
@@ -767,7 +851,10 @@ async function flyIn(key, { flip = true } = {}) {
   el.classList.add('instant');
   el.classList.remove('gone', 'up');
   placeCard(el, p);
-  const flight = el.animate([{ transform: at(G.shoe[0], G.shoe[1], -75) }, { transform: at(p.x, p.y, p.rot) }],
+  // a card for a hand waiting on the rail flies to its total and fades there
+  const flight = el.animate(p.tucked
+    ? [{ transform: at(G.shoe[0], G.shoe[1], -75), opacity: 1 }, { transform: at(p.x, p.y, 0), opacity: 1, offset: 0.8 }, { transform: at(p.x, p.y, 0), opacity: 0 }]
+    : [{ transform: at(G.shoe[0], G.shoe[1], -75) }, { transform: at(p.x, p.y, p.rot) }],
     { duration: 420, easing: 'cubic-bezier(.2,.8,.3,1)' });
   sfx.deal();
   await Promise.race([flight.finished.catch(() => {}), sleep(470)]);
@@ -778,7 +865,7 @@ async function flyIn(key, { flip = true } = {}) {
 // ------------------------------------------------------------------ building and drawing the table
 function buildTable(st) {
   layoutKey = `${st.id}|${st.max}`;
-  for (const m of [cardEls, totalEls, stampEls]) { for (const el of m.values()) el.remove(); m.clear(); }
+  for (const m of [cardEls, totalEls, stampEls, railEls]) { for (const el of m.values()) el.remove(); m.clear(); }
   const host = $('spots');
   host.innerHTML = '';
   spotEls = Array.from({ length: st.max }, (_, i) => {
@@ -1061,11 +1148,13 @@ function handsAhead(st) {
     if (!s || s.leaving) continue;
     const geo = handGeom(i, s.hands.length);
     s.hands.forEach((h, j) => {
-      if (!h.done && !(st.turn.seat === i && st.turn.hand === j)) out.push({ seat: i, hand: j, h, x: geo[j].hx });
+      if (!h.done && !(st.turn.seat === i && st.turn.hand === j)) out.push({ seat: i, hand: j, h, x: geo[j].order, rail: !!geo[j].chip });
     });
   }
-  return out.sort((a, b) => a.x - b.x);
+  // with many split hands only the next few to play get buttons, so the row stays short on a phone
+  return out.sort((a, b) => a.seat - b.seat || a.hand - b.hand).slice(0, PRE_MAX).sort((a, b) => a.x - b.x);
 }
+const PRE_MAX = 4;
 let preHands = [];   // the hands the buttons are for, in the order of the groups
 // the same hands in the order they'll be played (seats from the dealer's left, a seat's hands in order)
 const handsAheadInPlayOrder = () => [...preHands].sort((a, b) => a.seat - b.seat || a.hand - b.hand);
@@ -1085,9 +1174,10 @@ function renderPre(st) {
       <button class="btn btn-stand" data-n="${n}" data-a="stand" aria-pressed="false">Stand</button></div>`).join('');
   }
   row.querySelectorAll('.pre-group').forEach((g, n) => {
-    const { h } = preHands[n];
+    const { h, hand, rail } = preHands[n];
     const total = esc(String(h.soft ? `${h.total - 10}/${h.total}` : h.total));
-    g.querySelector('.pre-label').innerHTML = one ? `Your hand <b>${total}</b> · then:` : `<b>${total}</b>`;
+    // on a seat with a rail the hands aren't all on the table, so say which one it is
+    g.querySelector('.pre-label').innerHTML = one ? `Your hand <b>${total}</b> · then:` : `${rail ? `Hand ${hand + 1} ` : ''}<b>${total}</b>`;
     for (const b of g.querySelectorAll('button')) {
       const on = h.pre === b.dataset.a;
       b.classList.toggle('on', on);
@@ -1101,6 +1191,16 @@ $('preRow').addEventListener('click', (e) => {
   if (!p) return;
   unlock(); sfx.click();
   send({ type: 'pre', seat: p.seat, hand: p.hand, action: p.h.pre === b.dataset.a ? '' : b.dataset.a });
+});
+// a total on a seat's rail, tapped: that hand comes into focus for a few seconds (not while the table is animating)
+layer.addEventListener('click', (e) => {
+  const c = e.target.closest('.rail[data-k^="c:"]');
+  if (!c || !T || S !== T) return;
+  const [si, j] = c.dataset.k.slice(2).split(':').map(Number);
+  if (peeks.has(si)) clearTimeout(peeks.get(si).timer);
+  peeks.set(si, { hand: j, timer: setTimeout(() => { peeks.delete(si); if (T && S === T) renderCards(T); }, 3000) });
+  sfx.click();
+  renderCards(T);
 });
 function act(action) {
   unlock();
@@ -1248,6 +1348,8 @@ async function showState(st) {
   $('room').classList.add('hidden'); $('tableView').classList.remove('hidden');
   $('chatBtn').classList.toggle('hidden', !W || !W.emotes);
   const prev = T;
+  // a hand tapped on a rail goes back as soon as something happens at that seat
+  if (peeks.size && (!prev || prev.phase !== st.phase || (st.event && peeks.has(st.event.seat)))) endPeeks();
   const sameTable = prev && prev.id === st.id && layoutKey === `${st.id}|${st.max}`;
   // no animation when it can't be seen (the window is in the background: browsers pause animations there, so the
   // table would fall behind), when many states are waiting, or when switching tables

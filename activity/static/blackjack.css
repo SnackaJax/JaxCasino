@@ -189,6 +189,24 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 .stamp.push { color: var(--push); border-color: var(--push); }
 .stamp.lose, .stamp.bust { color: var(--bad); border-color: var(--bad); }
 @keyframes stamp { 0% { opacity: 0; scale: 2.4; } 100% { opacity: 1; scale: 1; } }
+/* the rail: with 5 or more split hands, only the hand in focus is on the table, and every hand has a small total
+   between it and the circle (gold: in focus; faded: played; coloured once settled). Tap one to see that hand. The
+   other hands' cards wait invisibly on their total. */
+.bcard.tucked { opacity: 0; }
+.rail { position: absolute; left: 0; top: 0; z-index: 6; will-change: transform; pointer-events: auto; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 5px;
+  background: rgba(5, 12, 20, .88); border: 1.5px solid rgba(255,255,255,.3); color: #fff; font-weight: 900; font-size: 11px;
+  line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; transition: transform .42s cubic-bezier(.2,.8,.3,1), opacity .3s; }
+.rail.done { opacity: .6; }
+.rail.on { border-color: var(--gold); color: var(--gold2); box-shadow: 0 0 8px rgba(232, 189, 87, .7); opacity: 1; }
+.rail.bust, .rail.lose { background: #4a1010; border-color: var(--bad); color: #ffb3b3; }
+.rail.win { background: #0f3d22; border-color: var(--good); color: #b8f5cc; }
+.rail.blackjack { background: linear-gradient(180deg, #f6d36b, #c8952c); color: #2b1a00; border-color: #fff0b0; }
+.rail.push { border-color: var(--push); color: var(--push); }
+.rail.pre-hit { box-shadow: inset 0 -3px 0 #4ade80; }
+.rail.pre-stand { box-shadow: inset 0 -3px 0 #f87171; }
+.rail.tag { pointer-events: none; cursor: default; padding: 2px 5px; border-radius: 99px; font-size: 10px; color: var(--gold2);
+  border-color: rgba(232, 189, 87, .6); }
 @keyframes pop { 40% { scale: 1.35; } }
 @keyframes bump { 40% { transform: scale(1.15); } }
 

@@ -1,4 +1,4 @@
-"""Blackjack: 6-deck shoe, dealer stands on all 17s, blackjack pays 3:2, double and split (up to 4 hands).
+"""Blackjack: 6-deck shoe, dealer stands on all 17s, blackjack pays 3:2, double and split (up to 10 hands).
 
 Every player has their own shoe on each server, dealt down to a quarter before it's shuffled again, the same way a
 table's shoe is dealt in the Activity (activity/blackjack.py). That keeps both ways of playing on the same odds: a
@@ -18,7 +18,8 @@ from utils.rng import rng
 from utils.views import OwnedView
 from utils.bignum import credits_text, mul_floor
 
-MAX_HANDS = 4
+MAX_HANDS = 10
+COMPACT_FROM = 5      # from this many split hands the embed shows them in short lines, in two fields
 DECKS = 6
 RESHUFFLE_AT = 0.25   # a fresh shoe once fewer than this share of its cards are left (the Activity's tables too)
 # Chance that the dealer's face-up card is a 10-value card (10, J, Q, K). A fair shoe gives 4/13 ≈ 30.8%;
@@ -147,10 +148,16 @@ class BlackjackView(OwnedView):
         else:
             dealer = f"`{self.dealer[0]}` {HIDDEN} — **{card_value(self.dealer[0])}**"
         lines = []
+        # With many split hands the lines are short (the bet is said once, in the field name) and go in two fields,
+        # so ten hands of big bets stay under Discord's 1,024 characters a field and read well on a phone.
+        many = len(self.hands) >= COMPACT_FROM
         for i, h in enumerate(self.hands):
             marker = "▶️ " if (not self.finished and i == self.current and len(self.hands) > 1) else ""
-            name = f"Hand {i + 1}" if len(self.hands) > 1 else "Your hand"
             extra = f" — {h.result}" if h.result else ""
+            if many:
+                lines.append(f"{marker}**{i + 1}** {show(h.cards)} — **{h.label()}**{' · doubled' if h.doubled else ''}{extra}")
+                continue
+            name = f"Hand {i + 1}" if len(self.hands) > 1 else "Your hand"
             lines.append(f"{marker}**{name}** ({credits_text(h.stake)}{' doubled' if h.doubled else ''}): "
                          f"{show(h.cards)} — **{h.label()}**{extra}")
         embed = discord.Embed(title="🃏 Blackjack", color=discord.Color.dark_teal())
@@ -158,7 +165,13 @@ class BlackjackView(OwnedView):
         # is whose at a glance. (A thumbnail would take width from the hand lines and wrap them on mobile.)
         embed.set_author(name=self.user.display_name, icon_url=self.user.display_avatar.url)
         embed.add_field(name="Dealer", value=dealer, inline=False)
-        embed.add_field(name=self.user.display_name, value="\n".join(lines), inline=False)
+        if many:
+            half = (len(lines) + 1) // 2
+            embed.add_field(name=f"{self.user.display_name} · {len(lines)} hands × {credits_text(self.bet)}",
+                            value="\n".join(lines[:half]), inline=False)
+            embed.add_field(name="​", value="\n".join(lines[half:]), inline=False)
+        else:
+            embed.add_field(name=self.user.display_name, value="\n".join(lines), inline=False)
         if self.finished:
             embed.color = result_color(self.wager.stake, self.wager.payout)
             summary = self.summary

@@ -123,6 +123,20 @@ export function retryAfterExpiredSession() {
   return true;
 }
 
+// ------------------------------------------------------------------ back button / swipe back
+// The menu page (lobby.html) calls this in the game's frame when the player goes back: an open rules popup closes,
+// else the game's own handler (onBack: return true when it dealt with it) decides, else it's the game's menu button,
+// which may say "finish this round first". Whatever leaves the game goes through go('/').
+let backHandler = null;
+export function onBack(handler) { backHandler = handler; }
+window.__jaxcasinoBack = () => {
+  const info = document.getElementById('infoModal');
+  if (info && !info.classList.contains('hidden')) { info.classList.add('hidden'); return; }
+  if (backHandler && backHandler()) return;
+  const menu = document.getElementById('gamesBtn');
+  if (menu) menu.click(); else go('/');
+};
+
 // Back to the game menu (or, outside the menu, to another page of the Activity).
 export function go(path) {
   const s = shell();

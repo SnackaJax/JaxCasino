@@ -2,7 +2,7 @@
 // table you're watching or sitting at, and animates what happens: cards dealt from the deck and turned over,
 // chips slid in and swept into the pot, the pot pushed to the winners. Sounds come from poker-sound.js; an announcer
 // (the blackjack dealer's voice, dealer-voice.js) says who won, with what hand and how much.
-import { signIn, retryAfterExpiredSession, go } from './auth.js';
+import { signIn, retryAfterExpiredSession, go, onBack } from './auth.js';
 import { sfx, unlock, isMuted, setMuted, decodeAudio, playBuffer } from './poker-sound.js';
 import { say, hush, voiceOn, setVoiceOn, voiceAvailable, linkMute, speakName, speakAmount, list, useServerVoice,
   configure } from './dealer-voice.js';
@@ -659,6 +659,19 @@ $('leaveBtn').addEventListener('click', () => {
   send({ type: me && me.leaving ? 'stay' : 'leave' });
 });
 $('backBtn').addEventListener('click', () => { sfx.click(); send({ type: 'watch', table: null }); });
+// back button / swipe back: seated, it's the Leave button; watching a table, back to the tables; on the tables list,
+// back to the game menu
+onBack(() => {
+  if ($('tableView').classList.contains('hidden')) return false;
+  const me = T && T.you >= 0 ? T.seats[T.you] : null;
+  if (me) {
+    if (me.leaving) toast('You leave the table when this hand ends.');
+    else $('leaveBtn').click();
+    return true;
+  }
+  $('backBtn').click();
+  return true;
+});
 
 // ================================================================== animations
 // Table states are shown one after another; each runs its animation first (unless many are waiting, then they're

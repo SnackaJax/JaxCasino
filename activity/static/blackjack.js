@@ -3,7 +3,7 @@
 // fly out of the shoe and turn over, splits slide apart, the dealer turns over the hole card, winnings come out of
 // the dealer's rack and the cards are swept into the discard tray. Sounds come from blackjack-sound.js, and the
 // dealer's voice ("Place your bets, please", "No more bets, thank you", the winners) from dealer-voice.js.
-import { signIn, retryAfterExpiredSession, go } from './auth.js';
+import { signIn, retryAfterExpiredSession, go, onBack } from './auth.js';
 import { sfx, unlock, isMuted, setMuted } from './blackjack-sound.js';
 import { say, hush, voiceOn, setVoiceOn, voiceAvailable, linkMute, speakName, speakAmount, list, useServerVoice } from './dealer-voice.js';
 
@@ -1125,6 +1125,18 @@ $('leaveBtn').addEventListener('click', () => {
 // while bets are open the betting row takes the place of the one with "Leave table", so it has its own Leave
 $('betLeaveBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'leave' }); });
 $('backBtn').addEventListener('click', () => { sfx.click(); send({ type: 'watch', table: null }); });
+// back button / swipe back: seated, it's the Leave button (a second back confirms mid-round); watching a table, back
+// to the tables; on the tables list, back to the game menu
+onBack(() => {
+  if ($('tableView').classList.contains('hidden')) return false;
+  if (T && T.you >= 0) {
+    if (leavingNow) toast('You leave the table when this round ends.');
+    else $('leaveBtn').click();
+    return true;
+  }
+  $('backBtn').click();
+  return true;
+});
 // keyboard: H hit, S stand, D double, P split, Space deal
 document.addEventListener('keydown', (e) => {
   if (e.repeat || !T || $('tableView').classList.contains('hidden')) return;

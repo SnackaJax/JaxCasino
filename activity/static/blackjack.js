@@ -443,12 +443,13 @@ function layout(st = T) {
   const w = area.clientWidth, h = area.clientHeight;
   if (!w || !h) return;
   const n = st.max;
-  const plateH = platesHeight();
+  const plateHs = plateHeights();
   let cw = clamp(Math.min(w / Math.min(n * 2.05 + 1.6, 5.2), h / 5.6), 22, 74);
   let best = null;
   for (let pass = 0; pass < 30; pass++) {
     const rail = clamp(cw * 0.26, 8, 18);
     const sw = clamp(cw * 2.1, w < 420 ? 62 : 78, 150);
+    const plateH = plateHs[plateSize(sw)];
     const R = cw * 0.52;
     const feltL = rail + 3, feltR = w - rail - 3;
     const frx = (feltR - feltL) / 2, cx = w / 2;
@@ -501,7 +502,7 @@ function layout(st = T) {
     if (clashes(seats)) seats = byLength();
     const fits = !clashes(seats) && midTop >= dealerBottom + 8;
     best = { w, h, cw, R, sw, rail, cx, frx, feltL, feltH, dealerY, dealerBottom, rise, seats, midTop, plateH,
-      chip: Math.round(clamp(R * 0.95, 14, 40)), compact: sw < 112 };
+      chip: Math.round(clamp(R * 0.95, 14, 40)), compact: plateSize(sw) !== 'normal' };
     if (!fits && cw > 22.5) { cw = Math.max(22, cw * 0.94); continue; }
     break;
   }
@@ -511,8 +512,7 @@ function layout(st = T) {
   cw = G.cw;
   area.style.setProperty('--card-w', `${cw.toFixed(1)}px`);
   area.style.setProperty('--rail-w', `${rail.toFixed(1)}px`);
-  area.classList.toggle('compact', G.compact);
-  area.classList.toggle('tiny', sw < 80);
+  setPlateSize(plateSize(sw));
   Object.assign($('felt').style, { left: `${feltL}px`, top: '0px', width: `${2 * frx}px`, height: `${feltH}px` });
   // the dealer's rack, shoe and discard tray
   const rack = $('rack');
@@ -585,6 +585,22 @@ const sideOffset = (k) => [(k === 'pp' ? -1 : 1) * G.R * 1.52, G.R * 0.42];
 const sideOf = (i, k) => { const [dx, dy] = sideOffset(k); return [G.seats[i][0] + dx, G.seats[i][1] + dy]; };
 // lay out again whenever the table area changes size (window resized, the action bar grows, fonts load, …)
 const platesHeight = () => Math.max(30, ...spotEls.map((e) => e.plate.offsetHeight || 0));
+// The name plates come in three sizes, picked by the seat width (smaller seats, smaller plates), and the layout
+// leaves room for their height. So the height is measured for every size up front, and each try of the layout uses
+// the one it would pick. (Measuring only the plates as they were made the table flip between two sizes for ever at
+// some phone sizes: a layout picked smaller plates, which left more room, so the next one picked bigger plates, …)
+const plateSize = (sw) => (sw < 80 ? 'tiny' : sw < 112 ? 'compact' : 'normal');
+function setPlateSize(size) {
+  area.classList.toggle('compact', size !== 'normal');
+  area.classList.toggle('tiny', size === 'tiny');
+}
+function plateHeights() {
+  const was = area.classList.contains('tiny') ? 'tiny' : area.classList.contains('compact') ? 'compact' : 'normal';
+  const out = {};
+  for (const size of ['normal', 'compact', 'tiny']) { setPlateSize(size); out[size] = platesHeight(); }
+  setPlateSize(was);
+  return out;
+}
 const resizer = new ResizeObserver(() => {
   // only when the space really changed (a plate appearing, or its text changing, doesn't change it)
   if (area.clientWidth === G.w && area.clientHeight === G.h && platesHeight() === G.plateH) return;

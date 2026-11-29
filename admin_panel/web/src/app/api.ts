@@ -126,6 +126,8 @@ export type Player = Person & {
   /** a running /crux (a break from the casino the player took): when it started and ends; null without one */
   crux_until: number | null
   crux_started: number | null
+  /** an admin hid them from /leaderboard (and /serverstats' richest player) */
+  leaderboard_hidden: boolean
   mix: Record<string, number>
 }
 

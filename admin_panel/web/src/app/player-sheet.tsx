@@ -61,6 +61,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
       </div>
 
       <CruxBanner guildId={guildId} player={player} />
+      <LeaderboardSwitch guildId={guildId} player={player} />
 
       <div className="flex flex-wrap gap-1.5">
         {player.username ? <Badge variant="outline">@{player.username}</Badge> : null}
@@ -68,6 +69,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
           {player.id}
         </Badge>
         {!player.in_server ? <Badge variant="destructive">Left the server</Badge> : null}
+        {player.leaderboard_hidden ? <Badge variant="outline">Hidden from leaderboard</Badge> : null}
         <Badge variant="secondary">Active {ago(player.last_active)}</Badge>
       </div>
 
@@ -142,6 +144,53 @@ function Stat({ label, value, tone, title }: { label: string; value: string; ton
       <div className={cn("tabular text-sm font-medium", tone === "good" && "text-success", tone === "bad" && "text-error")}>
         {value}
       </div>
+    </div>
+  )
+}
+
+/** Hides the player from /leaderboard (and /serverstats' richest player) or shows them again. Admins still see them here. */
+function LeaderboardSwitch({ guildId, player }: { guildId: string; player: Player }) {
+  const qc = useQueryClient()
+  const flip = useMutation({
+    mutationFn: (hidden: boolean) => api.post(`/api/players/${player.id}/leaderboard`, { guild: guildId, hidden }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["players"] }),
+  })
+  // while saving (and until the list reloads) show what was asked for
+  const shown = flip.isPending || flip.isSuccess ? !flip.variables : !player.leaderboard_hidden
+  React.useEffect(() => flip.reset(), [player.leaderboard_hidden]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="flex flex-col gap-1 rounded-md border px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 text-xs">
+          <div className="font-medium">🏆 Show on leaderboard</div>
+          <div className="text-muted-foreground">
+            {shown ? "They're listed in /leaderboard." : "Left out of /leaderboard and /serverstats' richest player."}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={shown}
+          aria-label="Show on leaderboard"
+          disabled={flip.isPending}
+          onClick={() => flip.mutate(shown)}
+          className={cn(
+            "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors",
+            "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60",
+            shown ? "bg-primary border-primary" : "bg-muted border-border"
+          )}
+        >
+          <span
+            className={cn(
+              "bg-background inline-block size-4 rounded-full shadow transition-transform",
+              shown ? "translate-x-6" : "translate-x-1"
+            )}
+          />
+        </button>
+      </div>
+      {flip.isError ? (
+        <p className="text-destructive text-xs">{flip.error instanceof ApiError ? flip.error.message : String(flip.error)}</p>
+      ) : null}
     </div>
   )
 }

@@ -33,6 +33,8 @@ Routes
   POST /api/players/{id}/balance     {guild, action: set|add|remove, amount, note?}; nothing is posted in Discord
   POST /api/players/{id}/crux        {guild, duration}: puts the player on a crux (like /crux), e.g. "3d" or "1d12h"
   POST /api/players/{id}/crux/remove {guild}: ends the player's /crux (break from the casino) early
+  POST /api/players/{id}/leaderboard {guild, hidden}: hides the player from /leaderboard (and /serverstats' richest
+                                     player), or shows them again
   GET  /api/edits?guild=             the latest balance edits made in the panel
   GET  /api/activity?guild=&before=&after=   games and other credit movements, newest first
   GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_double_side": false}
@@ -531,6 +533,24 @@ class AdminPanel:
         log.info("Admin panel: ended the crux of %s in %s", uid, gid)
         return json_response({"ok": True})
 
+    async def leaderboard_visibility(self, request: web.Request) -> web.Response:
+        """Hides a player from the leaderboard or shows them again. {guild, hidden}"""
+        uid = self.user_arg(request)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="bad JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("hidden"), bool):
+            raise web.HTTPBadRequest(text="hidden must be true or false")
+        gid = str(body.get("guild", ""))
+        if not gid.isdigit():
+            raise web.HTTPBadRequest(text="guild is missing")
+        if not await queries.player_exists(self.db, int(gid), uid):
+            raise web.HTTPNotFound(text="no such player")
+        await self.db.set_leaderboard_hidden(int(gid), uid, body["hidden"])
+        log.info("Admin panel: %s %s the leaderboard in %s", uid, "hidden from" if body["hidden"] else "back on", gid)
+        return json_response({"ok": True, "hidden": body["hidden"]})
+
     async def edit_balance(self, request: web.Request) -> web.Response:
         uid = self.user_arg(request)
         try:
@@ -701,6 +721,7 @@ class AdminPanel:
         r.add_post("/api/players/{user_id}/balance", self.edit_balance)
         r.add_post("/api/players/{user_id}/crux", self.give_crux)
         r.add_post("/api/players/{user_id}/crux/remove", self.remove_crux)
+        r.add_post("/api/players/{user_id}/leaderboard", self.leaderboard_visibility)
         r.add_get("/api/edits", self.edits)
         r.add_get("/api/activity", self.activity)
         r.add_get("/api/settings", self.settings)

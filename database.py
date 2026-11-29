@@ -16,6 +16,12 @@ log = logging.getLogger("jaxcasino.db")
 # stored as INTEGER, bigger ones as their exact digits in TEXT, and SQL that does sums with them uses the exact
 # functions from utils/bignum.py (big_add, big_sub, big_cmp, big_key, and an exact SUM). That's what lets a balance
 # grow past SQLite's INTEGER limit (about 9.22e18) without overflowing or losing precision.
+# Players an admin hid from the leaderboard: a per-server setting, a JSON list of user ids (as strings).
+LEADERBOARD_HIDDEN = "leaderboard_hidden"
+# SQL filter for a users query: leaves those players out. Takes the guild id as a parameter.
+NOT_HIDDEN = ("user_id NOT IN (SELECT CAST(j.value AS INTEGER) FROM settings s, json_each(s.value) j "
+              f"WHERE s.guild_id=? AND s.key='{LEADERBOARD_HIDDEN}')")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     guild_id      INTEGER NOT NULL,
@@ -631,11 +637,25 @@ class Database:
             await self.conn.commit()
 
     async def leaderboard(self, guild_id: int, limit: int = 10) -> list[aiosqlite.Row]:
+        """The richest players, without the ones an admin hid from the leaderboard (admin panel, player page)."""
         cur = await self.conn.execute(
-            "SELECT user_id, balance FROM users WHERE guild_id=? ORDER BY big_key(balance) DESC LIMIT ?",
-            (guild_id, limit),
+            f"SELECT user_id, balance FROM users WHERE guild_id=? AND {NOT_HIDDEN} "
+            "ORDER BY big_key(balance) DESC LIMIT ?",
+            (guild_id, guild_id, limit),
         )
         return await cur.fetchall()
+
+    async def leaderboard_hidden(self, guild_id: int) -> set[int]:
+        return {int(u) for u in await self.get_setting(guild_id, LEADERBOARD_HIDDEN, [])}
+
+    async def set_leaderboard_hidden(self, guild_id: int, user_id: int, hidden: bool) -> None:
+        """Hides a player from /leaderboard (and /serverstats' richest player), or shows them again."""
+        users = await self.leaderboard_hidden(guild_id)
+        if hidden:
+            users.add(int(user_id))
+        else:
+            users.discard(int(user_id))
+        await self.set_setting(guild_id, LEADERBOARD_HIDDEN, sorted(str(u) for u in users))
 
     # ------------------------------------------------------------------- shop
     async def spend(self, guild_id: int, user_id: int, amount: int, kind: str = "shop") -> bool:
@@ -1066,8 +1086,8 @@ class Database:
                               FROM money_log WHERE guild_id=? AND ts>=? GROUP BY kind""")
         economy = await one("""SELECT COALESCE(SUM(balance),0) AS circulating, COUNT(*) AS accounts
                                FROM users WHERE guild_id=?""", (guild_id,))
-        richest = await one("SELECT user_id, balance FROM users WHERE guild_id=? ORDER BY big_key(balance) DESC LIMIT 1",
-                            (guild_id,))
+        richest = await one(f"SELECT user_id, balance FROM users WHERE guild_id=? AND {NOT_HIDDEN} "
+                            "ORDER BY big_key(balance) DESC LIMIT 1", (guild_id, guild_id))
         in_play = await one("SELECT COALESCE(SUM(amount),0) AS a FROM escrow WHERE guild_id=?", (guild_id,))
         pot = await one("SELECT COALESCE(SUM(pot),0) AS p FROM lottery WHERE guild_id=?", (guild_id,))
         first = await one("SELECT MIN(ts) AS t FROM game_log WHERE guild_id=?", (guild_id,))

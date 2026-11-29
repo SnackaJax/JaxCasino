@@ -61,6 +61,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
                                 GROUP BY user_id""", (week_start, guild_id))
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
     cruxes = await db.cruxes(guild_id)
+    hidden = await db.leaderboard_hidden(guild_id)
     mix: dict[int, dict] = {}
     net: dict[int, int] = {}
     last: dict[int, float] = {r["user_id"]: r["last"] for r in seen}
@@ -82,6 +83,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
             "played": round(play_time.get(uid, (0, 0))[0]), "played_week": round(play_time.get(uid, (0, 0))[1]),
             "crux_until": cruxes[uid][1] if uid in cruxes else None,
             "crux_started": cruxes[uid][0] if uid in cruxes else None,
+            "leaderboard_hidden": uid in hidden,
             "mix": mix.get(uid, {}),
         })
     return out

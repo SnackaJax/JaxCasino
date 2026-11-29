@@ -24,6 +24,8 @@ Routes
   POST /api/voice         a line for the blackjack dealer to say, as a WAV made on this machine (activity/voice.py)
   GET  /avatar/{user_id}  avatar of a player who is in a game (Discord's CDN is blocked inside Activities)
   GET  /ws                the live game: one shared round loop per Activity instance
+  /login, /auth/callback, /api/web/...   playing on a website with "Log in with Discord" (WEB_LOGIN_URL; see
+                          activity/weblogin.py). Website players of one server share the table "web-<server id>".
 
 Every Activity instance (everyone in the same voice call who opened the game) shares one wheel. A round is:
 betting -> Boost Reel -> spin -> result -> bonus round (when a bonus segment wins) -> payouts.
@@ -53,6 +55,7 @@ from activity.heist import HeistHub
 from activity.poker import PokerHub
 from activity.reef import ReefHub
 from activity.voice import DealerVoice
+from activity.weblogin import WEB_INSTANCE, WEB_SETTING, ListGuilds, WebLogin
 from utils.economy import Wager
 from utils.rng import rng
 from activity.fatal import crux_problem, fatal_text
@@ -117,6 +120,7 @@ class Session:
     user_id: int
     username: str
     expires: float
+    web: bool = False   # signed in on the website (activity/weblogin.py), not inside Discord
 
 
 @dataclass
@@ -529,7 +533,8 @@ class Instance:
 
 class ActivityServer:
     def __init__(self, db, settings: Settings, resolve_member: ResolveMember, client_secret: str,
-                 bot_token: str, client_id: Callable[[], int | None], dev_guild_id: int | None = None):
+                 bot_token: str, client_id: Callable[[], int | None], dev_guild_id: int | None = None,
+                 web_url: str = "", list_guilds: ListGuilds | None = None):
         self.db = db
         self.settings = settings
         self.chances = engine.configure(settings.rtp, settings.bonus_weight, settings.bonus_rtp)
@@ -556,6 +561,8 @@ class ActivityServer:
         self.instance_guilds: dict[str, tuple[int | None, float]] = {}   # instance id -> (guild id, expiry)
         self.token_calls: dict[str, deque] = {}   # address ("" = everyone) -> times of recent sign-ins
         self.user_sockets: dict[int, weakref.WeakSet] = {}   # user id -> their open game connections
+        # playing on a website too (WEB_LOGIN_URL): list_guilds(user id) gives the servers they can play in there
+        self.web = WebLogin(self, web_url, list_guilds) if web_url and list_guilds else None
 
     # ------------------------------------------------------------------ lifecycle
     def app(self) -> web.Application:
@@ -584,6 +591,8 @@ class ActivityServer:
         ])
         if self.dev_guild_id:
             app.add_routes([web.get("/api/dev-login", self.dev_login)])
+        if self.web:
+            app.add_routes(self.web.routes())
         return app
 
     async def start(self, host: str, port: int) -> None:
@@ -651,17 +660,22 @@ class ActivityServer:
     async def api_config(self, request: web.Request) -> web.Response:
         s = self.settings
         return web.json_response({"client_id": str(self.client_id() or ""), "dev": bool(self.dev_guild_id),
-                                  "min_bet": s.min_bet, "max_bet": s.max_bet, "games": list(GAME_PAGES)})
+                                  "min_bet": s.min_bet, "max_bet": s.max_bet, "games": list(GAME_PAGES),
+                                  "web_login": self.web is not None})
 
     def sign_in_allowed(self, request: web.Request) -> bool:
         """Counts a sign-in against the per-address and overall limits (TOKEN_LIMIT_*)."""
+        return self.rate_ok(request, "token", TOKEN_LIMIT_PER_ADDRESS, TOKEN_LIMIT_TOTAL)
+
+    def rate_ok(self, request: web.Request, bucket: str, per_address: int, total: int) -> bool:
+        """Counts a request against a per-address and an overall limit per minute, kept apart per `bucket`."""
         # Behind a Cloudflare tunnel or a proxy every request comes from the tunnel, so the visitor's address is in a
         # header. A header can be made up by a caller, which is why there's an overall limit as well.
         address = (request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0]
                    or request.remote or "?").strip()[:64]
         now = time.monotonic()
         windows = []
-        for key, limit in ((address, TOKEN_LIMIT_PER_ADDRESS), ("", TOKEN_LIMIT_TOTAL)):
+        for key, limit in ((f"{bucket}:{address}", per_address), (f"{bucket}:", total)):
             calls = self.token_calls.setdefault(key, deque())
             while calls and now - calls[0] > 60:
                 calls.popleft()
@@ -671,7 +685,7 @@ class ActivityServer:
         for calls in windows:
             calls.append(now)
         if len(self.token_calls) > 10_000:   # forget addresses that haven't signed in for a minute
-            for key in [k for k, v in self.token_calls.items() if k and (not v or now - v[-1] > 60)]:
+            for key in [k for k, v in self.token_calls.items() if not v or now - v[-1] > 60]:
                 del self.token_calls[key]
         return True
 
@@ -759,12 +773,12 @@ class ActivityServer:
         return web.json_response({"session": self.new_session(uid, name[:32]), "guild_id": str(self.dev_guild_id),
                                   "instance_id": "dev"})
 
-    def new_session(self, user_id: int, username: str) -> str:
+    def new_session(self, user_id: int, username: str, web: bool = False) -> str:
         t = time.time()
         for k in [k for k, s in self.sessions.items() if s.expires < t]:
             del self.sessions[k]
         token = secrets.token_urlsafe(32)
-        self.sessions[token] = Session(user_id, username, t + SESSION_TTL)
+        self.sessions[token] = Session(user_id, username, t + SESSION_TTL, web)
         return token
 
     async def avatar(self, request: web.Request) -> web.StreamResponse:
@@ -828,6 +842,26 @@ class ActivityServer:
                       INSTANCE_LOOKUP_TRIES)
         log.warning("Activity instance %s (user %s) is unknown to Discord; refused", instance_id, user_id)
         return None, "Discord doesn't know this game session. Close the Activity and open it again."
+
+    async def session_guild(self, session: Session, instance_id: str,
+                            claimed: int | None) -> tuple[int | None, str | None]:
+        """The server a connection plays in: (guild id, problem). Membership is checked afterwards (admit).
+
+        A website session may only use a website table ("web-<server id>") of a server that has website play
+        switched on; an Activity session only a real Activity instance, checked with Discord (verified_guild)."""
+        web_table = WEB_INSTANCE.fullmatch(instance_id)
+        if session.web:
+            if self.web is None or web_table is None:
+                return None, "Your login has expired. Reload the page."
+            guild_id = int(web_table.group(1))
+            if not await self.db.get_setting(guild_id, WEB_SETTING, False):
+                return None, "Website play is switched off in this server. Play inside Discord with /casino."
+            return guild_id, None
+        if web_table is not None:
+            return None, "Open the games from Discord: use /casino in a server."
+        if self.dev_guild_id:
+            return self.dev_guild_id, None
+        return await self.verified_guild(instance_id, claimed, session.user_id)
 
     # ------------------------------------------------------------------ websocket
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
@@ -899,10 +933,7 @@ class ActivityServer:
             claimed = int(hello.get("guild_id") or 0) or None
         except (TypeError, ValueError):
             claimed = None
-        if self.dev_guild_id:
-            guild_id, problem = self.dev_guild_id, None
-        else:
-            guild_id, problem = await self.verified_guild(instance_id, claimed, session.user_id)
+        guild_id, problem = await self.session_guild(session, instance_id, claimed)
         if problem:
             return None, None, None, problem
         if not guild_id:
@@ -937,19 +968,16 @@ class ActivityServer:
             return web.json_response({"error": "missing session"}, status=400)
         if session is None or session.expires < time.time():
             return web.json_response({"until": None})
-        if self.dev_guild_id:
-            guild_id = self.dev_guild_id
-        else:
-            instance_id = str(body.get("instance_id") or "")
-            if not INSTANCE_ID.fullmatch(instance_id):
-                return web.json_response({"until": None})
-            try:
-                claimed = int(body.get("guild_id") or 0) or None
-            except (TypeError, ValueError):
-                claimed = None
-            guild_id, problem = await self.verified_guild(instance_id, claimed, session.user_id)
-            if problem or not guild_id:
-                return web.json_response({"until": None})
+        instance_id = str(body.get("instance_id") or "")
+        if not INSTANCE_ID.fullmatch(instance_id):
+            return web.json_response({"until": None})
+        try:
+            claimed = int(body.get("guild_id") or 0) or None
+        except (TypeError, ValueError):
+            claimed = None
+        guild_id, problem = await self.session_guild(session, instance_id, claimed)
+        if problem or not guild_id:
+            return web.json_response({"until": None})
         return web.json_response({"until": await self.db.crux_until(guild_id, session.user_id)})
 
     async def join(self, hello: dict, ws) -> tuple[Instance | None, Player | None, str | None]:

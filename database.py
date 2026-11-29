@@ -162,6 +162,16 @@ CREATE TABLE IF NOT EXISTS streaks (
     ts       REAL    NOT NULL,
     PRIMARY KEY (guild_id, user_id, game)
 );
+-- Website logins ("Log in with Discord" on WEB_LOGIN_URL). Only a SHA-256 hash of the browser's login cookie is
+-- kept, so a copy of the database can't be used to log in. Discord access tokens are never stored.
+CREATE TABLE IF NOT EXISTS web_logins (
+    token_hash TEXT    PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    username   TEXT    NOT NULL,
+    created    REAL    NOT NULL,
+    expires    REAL    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS web_logins_user ON web_logins (user_id);
 """
 
 
@@ -861,6 +871,27 @@ class Database:
             (guild_id, since))
         row = await cur.fetchone()
         return dict(row) if row else None
+
+    # ---------------------------------------------------------------- website logins
+    async def web_login_add(self, token_hash: str, user_id: int, username: str, expires: float) -> None:
+        async with self.lock:
+            await self.conn.execute("DELETE FROM web_logins WHERE expires<?", (time.time(),))
+            await self.conn.execute(
+                "INSERT INTO web_logins (token_hash, user_id, username, created, expires) VALUES (?, ?, ?, ?, ?)",
+                (token_hash, user_id, username, time.time(), expires))
+            await self.conn.commit()
+
+    async def web_login_get(self, token_hash: str) -> tuple[int, str] | None:
+        """(user id, name) of a website login that hasn't expired, or None."""
+        cur = await self.conn.execute("SELECT user_id, username FROM web_logins WHERE token_hash=? AND expires>?",
+                                      (token_hash, time.time()))
+        row = await cur.fetchone()
+        return (row["user_id"], row["username"]) if row else None
+
+    async def web_login_delete(self, token_hash: str) -> None:
+        async with self.lock:
+            await self.conn.execute("DELETE FROM web_logins WHERE token_hash=?", (token_hash,))
+            await self.conn.commit()
 
     async def get_setting(self, guild_id: int, key: str, default: Any = None) -> Any:
         cur = await self.conn.execute(

@@ -110,6 +110,11 @@ ACTIVITY_ENABLED = os.getenv("ACTIVITY_ENABLED", "1").strip().lower() not in ("0
 ACTIVITY_HOST = os.getenv("ACTIVITY_HOST", "127.0.0.1").strip() or "127.0.0.1"
 ACTIVITY_PORT = _int("ACTIVITY_PORT", 8765)
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
+# The casino on a website as well, with "Log in with Discord" (activity/weblogin.py): its public https:// address,
+# e.g. https://casino.example.com. Empty = the games only open inside Discord. Servers opt in with /config website.
+WEB_LOGIN_URL = os.getenv("WEB_LOGIN_URL", "").strip().rstrip("/")
+if WEB_LOGIN_URL and not WEB_LOGIN_URL.startswith("https://"):
+    WEB_LOGIN_URL = ""   # the login cookie only works over HTTPS
 # The live blackjack dealer's voice, made on this machine from this voice model: Kokoro (kokoro-v1.0.fp16.onnx, or the
 # bigger kokoro-v1.0.onnx, with voices-v1.0.bin next to it, pip install kokoro-onnx) or any Piper model (pip install piper-tts). Empty turns the
 # server voice off (devices with their own speech voices still speak; Android's Discord app doesn't).

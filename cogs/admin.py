@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import config
+from activity.weblogin import WEB_SETTING
 from cogs.serverstats import MIN_PLAYS_FOR_ODDS, ODDS_GAMES, game_name
 from utils.checks import admin_only, gambling_channels
 from utils.bignum import credits_text, parse_short
@@ -210,6 +211,24 @@ class Admin(commands.Cog):
             f"house/players\" now counts only its plays from here on (it needs {MIN_PLAYS_FOR_ODDS} plays to be "
             f"named again). Totals and charts keep the full history."), ephemeral=True)
 
+    @cfg.command(name="website", description="Let members play the casino on the website too, logged in with Discord.")
+    @app_commands.describe(enabled="On: members can log in on the website and play with their credits here")
+    @admin_only()
+    async def website(self, interaction: discord.Interaction, enabled: bool):
+        await self.bot.db.set_setting(interaction.guild_id, WEB_SETTING, enabled)
+        url = config.WEB_LOGIN_URL
+        if not enabled:
+            text = "✅ Website play is **off**. Members can only play inside Discord (new website connections are refused)."
+        elif url:
+            text = (f"✅ Website play is **on**. Members can log in with Discord at <{url}> and play with their "
+                    f"credits from this server. Only members of this server get in.")
+        else:
+            text = ("✅ Website play is **on** for this server, but the bot owner hasn't set up the website yet "
+                    "(WEB_LOGIN_URL), so there's nowhere to log in for now.")
+        log.info("Website play %s in guild %s by %s", "on" if enabled else "off", interaction.guild_id,
+                 interaction.user.id)
+        await interaction.response.send_message(embed=admin_embed(text), ephemeral=True)
+
     @cfg.command(name="show", description="Show the current bot configuration.")
     @admin_only()
     async def show(self, interaction: discord.Interaction):
@@ -234,6 +253,10 @@ class Admin(commands.Cog):
         prices = await get_prices(db, gid)
         embed.add_field(name="Shop prices", value="\n".join(
             f"{i.emoji} {i.name}: {item_price_text(i, prices)}" for i in ITEMS.values()), inline=False)
+        web_on = await db.get_setting(gid, WEB_SETTING, False)
+        embed.add_field(name="Website play", value=(
+            f"On: <{config.WEB_LOGIN_URL}>" if web_on and config.WEB_LOGIN_URL else
+            "On (the website isn't set up yet)" if web_on else "Off (turn on with /config website)"), inline=False)
         resets = await db.get_setting(gid, "odds_reset", {})
         if resets:
             embed.add_field(name="Odds reset (stats highlights count plays since)", value="\n".join(

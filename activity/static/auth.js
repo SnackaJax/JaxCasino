@@ -7,6 +7,7 @@
 // menu (window.parent, same origin) instead of from Discord. Opened on their own (local dev server, or an old
 // link), the game pages sign in themselves the same way the menu does.
 // In the local dev server (python -m activity.devserver) ?user=<n>&name=<name> signs in instead of Discord.
+// On the website (outside Discord) the player logs in with Discord through the server instead: see webSignIn.
 import { DiscordSDK } from './vendor/discord-sdk/index.mjs';
 
 const RETRY_KEY = 'jaxcasino-reauth';
@@ -50,7 +51,39 @@ async function signInTop(onStatus) {
     const d = await fetch('/api/dev-login?' + q).then((r) => r.json());
     return { cfg, session: d.session, joinInfo: { instance_id: d.instance_id, guild_id: d.guild_id } };
   }
+  if (cfg.web_login) return webSignIn(cfg, onStatus);
   return { cfg, error: 'Open the games from a Discord voice call: press the 🚀 Activities button and pick the bot.' };
+}
+
+// ------------------------------------------------------------------ the website (outside Discord)
+// "Log in with Discord" on the casino's website (activity/weblogin.py). The login lives in an HttpOnly cookie that
+// scripts can't read; this asks the server for a game session and the servers this player may play in, and plays in
+// the one picked last time (remembered in this browser), else the first. The server checks the pick itself.
+const SERVER_KEY = 'jaxcasino-server';
+
+async function webSignIn(cfg, onStatus) {
+  onStatus('Logging in…');
+  const res = await fetch('/api/web/session', { method: 'POST', credentials: 'same-origin' });
+  if (res.status === 401) return { cfg, login: true, error: 'Log in on the game menu first.' };
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.error || 'Login failed.');
+  const web = { user: d.user, servers: d.servers || [] };
+  if (!web.servers.length) {
+    return { cfg, web, error: "None of your servers have website play switched on. A server admin can turn it on "
+      + 'with /config website, or play inside Discord with /casino.' };
+  }
+  let picked = null;
+  try { picked = localStorage.getItem(SERVER_KEY); } catch (e) { /* storage blocked */ }
+  web.server = web.servers.find((s) => s.id === picked) || web.servers[0];
+  return { cfg, session: d.session, web, joinInfo: { instance_id: 'web-' + web.server.id, guild_id: web.server.id } };
+}
+
+export function chooseServer(id) {
+  try { localStorage.setItem(SERVER_KEY, id); } catch (e) { /* storage blocked: the first server it is */ }
+}
+
+export async function logOut() {
+  await fetch('/api/web/logout', { method: 'POST', credentials: 'same-origin' });
 }
 
 // Called by the menu page: makes it the place games get their session from.

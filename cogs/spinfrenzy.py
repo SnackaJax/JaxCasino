@@ -13,6 +13,7 @@ from discord.ext import commands
 
 import config
 from activity.server import ActivityServer, Settings
+from activity.weblogin import WEB_SETTING
 from utils.economy import send_error
 
 log = logging.getLogger("jaxcasino.spinfrenzy")
@@ -43,7 +44,8 @@ class SpinFrenzy(commands.Cog):
                             max_win_mult=config.SPIN_FRENZY_MAX_WIN, min_bet=config.MIN_BET,
                             max_bet=config.MAX_BET)
         self.server = ActivityServer(self.bot.db, settings, self.resolve_member, config.DISCORD_CLIENT_SECRET,
-                                     config.TOKEN, lambda: self.bot.application_id)
+                                     config.TOKEN, lambda: self.bot.application_id,
+                                     web_url=config.WEB_LOGIN_URL, list_guilds=self.web_guilds)
         try:
             await self.server.start(config.ACTIVITY_HOST, config.ACTIVITY_PORT)
         except OSError as e:
@@ -68,6 +70,18 @@ class SpinFrenzy(commands.Cog):
                 return None
         avatar = member.display_avatar.with_size(64).with_static_format("png")
         return {"name": member.display_name, "avatar_url": avatar.url}
+
+    async def web_guilds(self, user_id: int) -> list[dict]:
+        """The servers a player logged in on the website can play in: the bot and the player are both in it, and its
+        admins switched website play on (/config website). Only the bot's member cache is read, so this costs no
+        Discord requests; admit() checks membership again on every game connection."""
+        out = []
+        for guild in self.bot.guilds:
+            if guild.get_member(user_id) is None:
+                continue
+            if await self.bot.db.get_setting(guild.id, WEB_SETTING, False):
+                out.append({"id": str(guild.id), "name": guild.name})
+        return sorted(out, key=lambda g: g["name"].lower())
 
     @app_commands.command(name="casino", description="Open the casino: Spin Frenzy, Banger Bash, poker, "
                                                      "blackjack and more, right here in Discord")

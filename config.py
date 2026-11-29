@@ -100,6 +100,19 @@ SHOP_PRICES = {
     "nickname": _int("SHOP_NICKNAME_PRICE", 10000),
     "randomkick": _int("SHOP_RANDOMKICK_PRICE", 2500),
 }
+# Shop prices grow with the buyer's wealth (balance + credits in play): each option costs this percent of it,
+# but never less than its price above. 0 = always the flat price (the chicken).
+SHOP_SHARES = {
+    "chicken": _float("SHOP_CHICKEN_SHARE", 0),
+    "disconnect": _float("SHOP_DISCONNECT_SHARE", 13),
+    "voice1": _float("SHOP_VOICE_1MIN_SHARE", 3),
+    "voice5": _float("SHOP_VOICE_5MIN_SHARE", 10),
+    "timeout5": _float("SHOP_TIMEOUT_5MIN_SHARE", 21),
+    "timeout15": _float("SHOP_TIMEOUT_15MIN_SHARE", 51),
+    "timeout30": _float("SHOP_TIMEOUT_30MIN_SHARE", 90),
+    "nickname": _float("SHOP_NICKNAME_SHARE", 26),
+    "randomkick": _float("SHOP_RANDOMKICK_SHARE", 6),
+}
 # A random kick fires at a random moment between 0 and this many seconds after it is bought.
 RANDOM_KICK_MAX_DELAY = max(0, _int("RANDOM_KICK_MAX_DELAY", 300))
 

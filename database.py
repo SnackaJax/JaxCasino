@@ -493,6 +493,12 @@ class Database:
                GROUP BY user_id ORDER BY big_key(SUM(amount)) DESC""", (guild_id,))
         return await cur.fetchall()
 
+    async def escrow_of(self, guild_id: int, user_id: int) -> int:
+        """Everything one player has in escrow right now (open bets, poker buy-ins, table chips)."""
+        cur = await self.conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS a FROM escrow WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        return int((await cur.fetchone())["a"])
+
     async def reset_economy(self, guild_id: int, note: str = "Economy reset") -> dict:
         """The admin panel's economy reset: every player in the server gets exactly the starting balance, in one
         transaction. Each changed balance is logged like a panel edit (money_log kind 'admin', admin_log action 'set'

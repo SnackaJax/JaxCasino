@@ -12,7 +12,7 @@ from cogs.serverstats import MIN_PLAYS_FOR_ODDS, ODDS_GAMES, game_name
 from utils.checks import admin_only, gambling_channels
 from utils.bignum import credits_text, parse_short
 from utils.economy import fmt, send_error
-from utils.shop import ITEMS, PRICE_LABELS, get_prices, item_price_text, price_text
+from utils.shop import ITEMS, PRICE_LABELS, get_floors, get_shares, item_rule_text, rule_text
 from utils.views import ConfirmView
 
 MAX_AMOUNT = 10**15   # shop prices (an integer option: Discord caps those at 2^53)
@@ -184,9 +184,9 @@ class Admin(commands.Cog):
     async def user_remove(self, interaction: discord.Interaction, user: discord.Member):
         await self._toggle(interaction, "admin_users", user.id, False, f"Admin user {user.mention}")
 
-    @cfg.command(name="shop-price", description="Set the price of a shop item (0 takes it off sale).")
+    @cfg.command(name="shop-price", description="Set the minimum price of a shop item (0 takes it off sale).")
     @app_commands.describe(item="The shop item (mute and deafen share one price per duration)",
-                           price="New price in credits; 0 = not for sale")
+                           price="Minimum price in credits, whatever the buyer's wealth; 0 = not for sale")
     @app_commands.choices(item=[app_commands.Choice(name=label, value=key) for key, label in PRICE_LABELS.items()])
     @admin_only()
     async def shop_price(self, interaction: discord.Interaction, item: app_commands.Choice[str],
@@ -194,8 +194,25 @@ class Admin(commands.Cog):
         prices = await self.bot.db.get_setting(interaction.guild_id, "shop_prices", {})
         prices[item.value] = price
         await self.bot.db.set_setting(interaction.guild_id, "shop_prices", prices)
+        await self._shop_rule_sent(interaction, item)
+
+    @cfg.command(name="shop-share", description="Set how much of the buyer's wealth a shop item costs.")
+    @app_commands.describe(item="The shop item (mute and deafen share one price per duration)",
+                           percent="Percent of the buyer's balance plus credits in play; 0 = always the minimum price")
+    @app_commands.choices(item=[app_commands.Choice(name=label, value=key) for key, label in PRICE_LABELS.items()])
+    @admin_only()
+    async def shop_share(self, interaction: discord.Interaction, item: app_commands.Choice[str],
+                         percent: app_commands.Range[float, 0, 100]):
+        shares = await self.bot.db.get_setting(interaction.guild_id, "shop_shares", {})
+        shares[item.value] = round(percent, 2)
+        await self.bot.db.set_setting(interaction.guild_id, "shop_shares", shares)
+        await self._shop_rule_sent(interaction, item)
+
+    async def _shop_rule_sent(self, interaction: discord.Interaction, item: app_commands.Choice[str]) -> None:
+        floor = (await get_floors(self.bot.db, interaction.guild_id))[item.value]
+        share = (await get_shares(self.bot.db, interaction.guild_id))[item.value]
         await interaction.response.send_message(embed=admin_embed(
-            f"✅ **{item.name}**: {price_text(price)}"), ephemeral=True)
+            f"✅ **{item.name}**: {rule_text(floor, share)}"), ephemeral=True)
 
     @cfg.command(name="odds-reset", description="A game's odds changed: stats highlights count only its plays from now on.")
     @app_commands.describe(game="The game whose odds or drop rates changed")
@@ -250,9 +267,9 @@ class Admin(commands.Cog):
             f"Max bet: {fmt(config.MAX_BET) if config.MAX_BET else 'unlimited'}\n"
             f"House edge: {config.HOUSE_EDGE * 100:g}% · Poker rake: {config.POKER_RAKE * 100:g}%"
         ), inline=False)
-        prices = await get_prices(db, gid)
-        embed.add_field(name="Shop prices", value="\n".join(
-            f"{i.emoji} {i.name}: {item_price_text(i, prices)}" for i in ITEMS.values()), inline=False)
+        floors, shares = await get_floors(db, gid), await get_shares(db, gid)
+        embed.add_field(name="Shop prices (wealth = balance + credits in play)", value="\n".join(
+            f"{i.emoji} {i.name}: {item_rule_text(i, floors, shares)}" for i in ITEMS.values()), inline=False)
         web_on = await db.get_setting(gid, WEB_SETTING, False)
         embed.add_field(name="Website play", value=(
             f"On: <{config.WEB_LOGIN_URL}>" if web_on and config.WEB_LOGIN_URL else

@@ -188,7 +188,7 @@ class Shop(commands.Cog):
     # ------------------------------------------------------------ helpers
     async def _charge(self, interaction: discord.Interaction, price_key: str) -> int | None:
         """Takes the price of a shop option. Sends an error and returns None if that fails."""
-        cost = (await get_prices(self.bot.db, interaction.guild_id))[price_key]
+        cost = (await get_prices(self.bot.db, interaction.guild_id, interaction.user.id))[price_key]
         if cost <= 0:
             await send_error(interaction, f"**{PRICE_LABELS[price_key]}** isn't for sale on this server.")
             return None
@@ -235,10 +235,12 @@ class Shop(commands.Cog):
     # --------------------------------------------------------------- shop
     @app_commands.command(name="shop", description="See what you can buy with your credits.")
     async def shop(self, interaction: discord.Interaction):
-        prices = await get_prices(self.bot.db, interaction.guild_id)
+        prices = await get_prices(self.bot.db, interaction.guild_id, interaction.user.id)
         bal = await self.bot.db.get_balance(interaction.guild_id, interaction.user.id)
-        embed = discord.Embed(title="🛒 Shop", color=discord.Color.gold(),
-                              description="Buy anything here with `/buy <item>`.")
+        embed = discord.Embed(title="🛒 Shop", color=discord.Color.gold(), description=(
+            "Buy anything here with `/buy <item>`.\n"
+            "Prices grow with your wealth (your balance plus credits in play): the richer you are, the more "
+            "it costs. These are **your** prices."))
         for item in ITEMS.values():
             embed.add_field(name=f"{item.emoji} {item.name} · {item.how}",
                             value=f"{item_price_text(item, prices)}\n{item.description}", inline=False)
@@ -249,7 +251,7 @@ class Shop(commands.Cog):
     @buy.command(name="chicken", description="Buy a fighting chicken for /cockfight.")
     async def buy_chicken(self, interaction: discord.Interaction):
         db, gid, uid = self.bot.db, interaction.guild_id, interaction.user.id
-        price = (await get_prices(db, gid))["chicken"]
+        price = (await get_prices(db, gid, uid))["chicken"]
         if price <= 0:
             await send_error(interaction, "Chickens aren't for sale on this server.")
             return

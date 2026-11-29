@@ -3,7 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>Games</title>
+  <title>JaxCasino</title>
+  <!-- Installable as an app from the website (Add to Home Screen); see static/app/install.js -->
+  <link rel="manifest" href="/static/app/manifest.json">
+  <meta name="theme-color" content="#0e060a">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/app/favicon-32.png">
+  <link rel="apple-touch-icon" href="/static/app/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="JaxCasino">
   <style>
     @font-face { font-family: "Manrope"; font-weight: 200 800; font-display: swap; src: url("/static/fonts/manrope-latin.woff2") format("woff2"); }
     @font-face { font-family: "Cinzel"; font-weight: 400 900; font-display: swap; src: url("/static/fonts/cinzel-latin.woff2") format("woff2"); }
@@ -92,6 +101,15 @@
     @media (max-width: 340px) { .card .desc { display: none; } .card .art { inset: 0 0 26% 0; } }
     .note { font-size: 13px; color: #d6b98a; text-align: center; max-width: 520px; min-height: 18px; }
     .spinner { width: 40px; height: 40px; border-radius: 50%; border: 4px solid #6b4220; border-top-color: #f6dd8a; animation: turn 1s linear infinite; }
+    /* the website (outside Discord): log in, who you are, which server */
+    .login { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: 12px; background: #5865f2;
+      color: #fff; font: inherit; font-weight: 800; font-size: 16px; text-decoration: none; box-shadow: 0 6px 18px rgba(88, 101, 242, .45); }
+    .login:hover, .login:focus-visible { background: #4752c4; outline: none; }
+    .who { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; font-size: 13px; color: #d6b98a; max-width: 100%; }
+    .who b { color: #fbf3e4; }
+    .who select, .who button { font: inherit; color: #fbf3e4; background: #2a0e16; border: 1px solid #6b4220; border-radius: 8px; padding: 5px 10px; max-width: 60vw; }
+    .who button { cursor: pointer; }
+    .who button:hover, .who select:hover { border-color: #d7aa45; }
     .hidden { display: none !important; }
     #game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #0e060a; }
   </style>
@@ -99,7 +117,14 @@
 <body>
   <div class="wrap">
     <h1>PICK A GAME</h1>
+    <div class="who hidden" id="who">
+      <span>Logged in as <b id="whoName"></b></span>
+      <span id="serverOne" class="hidden"></span>
+      <label class="hidden" id="serverPickWrap">Server <select id="serverPick" aria-label="Server"></select></label>
+      <button type="button" id="logout">Log out</button>
+    </div>
     <div class="spinner" id="spinner"></div>
+    <a class="login hidden" id="loginBtn" href="/login">Log in with Discord</a>
     <div class="cards hidden" id="cards">
       <button class="card sf" data-go="/spinfrenzy">
         <div class="art"><div class="wheel"></div></div>
@@ -147,30 +172,96 @@
   <!-- The chosen game runs in this frame, so the Activity never leaves this page (see auth.js for why). -->
   <iframe id="game" class="hidden" title="Game" allow="autoplay"></iframe>
   <script src="/static/crux.js"></script>
+  <script src="/static/app/install.js" defer></script>
   <script type="module">
-    import { signIn, becomeShell } from '/static/auth.js';
+    import { signIn, becomeShell, chooseServer, logOut } from '/static/auth.js';
     const p = new URLSearchParams(location.search);
+    // back from a website login that didn't work (activity/weblogin.py): say why, then tidy the address
+    const LOGIN_ERRORS = {
+      denied: 'Login cancelled.',
+      expired: 'That login took too long or was finished in another browser. Try again.',
+      failed: "Discord didn't confirm the login. Try again.",
+      busy: 'Too many logins right now. Wait a minute and try again.',
+      setup: "The website login isn't set up yet.",
+    };
+    const loginError = LOGIN_ERRORS[p.get('login_error')];
+    if (p.has('login_error')) history.replaceState(null, '', location.pathname);
+    function showWho(web) {
+      document.getElementById('whoName').textContent = web.user.name;
+      const one = document.getElementById('serverOne'), pick = document.getElementById('serverPick');
+      if (web.servers.length > 1) {
+        for (const s of web.servers) pick.add(new Option(s.name, s.id, false, s === web.server));
+        pick.addEventListener('change', () => { chooseServer(pick.value); location.reload(); });
+        document.getElementById('serverPickWrap').classList.remove('hidden');
+      } else if (web.server) {
+        one.textContent = '· ' + web.server.name;
+        one.classList.remove('hidden');
+      }
+      document.getElementById('logout').addEventListener('click', () => logOut().finally(() => location.reload()));
+      document.getElementById('who').classList.remove('hidden');
+    }
     if (p.get('platform') === 'mobile' || p.get('mobile') === '1') document.body.classList.add('discord-mobile');
     const note = document.getElementById('note');
     const frame = document.getElementById('game');
     const wrap = document.querySelector('.wrap');
 
+    // Back button / swipe back, outside Discord (inside it, Discord decides what back does). Opening a game adds a
+    // history entry, so going back lands here: the game decides what that means (auth.js: like its leave button),
+    // and if it stays open the entry is added again. On the menu itself back closes the casino on phones (the
+    // installed app) and does nothing on computers, where an extra entry catches it.
+    const inDiscord = p.has('frame_id');
+    const phone = matchMedia('(pointer: coarse)').matches;
+    let skipPop = false;   // our own history.back() after the game's menu button
+    const gameOpen = () => !frame.classList.contains('hidden');
+    if (!inDiscord) {
+      history.replaceState({ jc: 'root' }, '');
+      if (!phone) history.pushState({ jc: 'menu' }, '');
+      addEventListener('popstate', (e) => {
+        if (skipPop) { skipPop = false; return; }
+        if (gameOpen()) {
+          let back = null;
+          try { back = frame.contentWindow.__jaxcasinoBack; } catch (err) { /* not loaded yet */ }
+          if (back) back(); else showMenu();
+          if (gameOpen()) history.pushState({ jc: 'game' }, '');
+          return;
+        }
+        if (!phone && e.state && e.state.jc === 'root') history.pushState({ jc: 'menu' }, '');
+      });
+    }
+    // The frame is taken out of the page and put back for every change: a frame that's navigated in place keeps
+    // history entries of its own, and the back button would step through those behind the menu (reopening a game
+    // in the hidden frame). Back in the page it starts fresh, with no history. It stays the same element.
+    function frameGo(url) {
+      const parent = frame.parentNode, next = frame.nextSibling;
+      frame.remove();
+      if (url) frame.src = url; else frame.removeAttribute('src');
+      parent.insertBefore(frame, next);
+    }
     function openGame(path) {
-      frame.src = path + location.search;
+      if (!inDiscord && !gameOpen()) history.pushState({ jc: 'game' }, '');
+      frameGo(path + location.search);
       frame.classList.remove('hidden');
       wrap.classList.add('hidden');
       frame.focus();
     }
     function showMenu() {
-      frame.src = 'about:blank';   // closes the game's connection
+      frameGo(null);   // closes the game's connection
       frame.classList.add('hidden');
       wrap.classList.remove('hidden');
+      // left with the game's own menu button: take its history entry away again
+      if (!inDiscord && history.state && history.state.jc === 'game') { skipPop = true; history.back(); }
     }
     becomeShell({ menu: showMenu });
     for (const card of document.querySelectorAll('.card')) card.addEventListener('click', () => openGame(card.dataset.go));
     // Sign in here, once; the games ask this page for the session.
     signIn((text) => { note.textContent = text; }).then((auth) => {
       document.getElementById('spinner').classList.add('hidden');
+      if (auth.web) showWho(auth.web);
+      if (auth.login) {   // on the website and not logged in
+        note.textContent = loginError || 'Log in with your Discord account to play with your credits from your servers.';
+        document.getElementById('loginBtn').classList.remove('hidden');
+        return;
+      }
       if (auth.error) { note.textContent = auth.error; return; }
       note.textContent = '';
       // on a /crux break? then the crux screen, not the games

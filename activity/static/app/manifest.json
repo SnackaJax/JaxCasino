@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "JaxCasino",
+  "short_name": "JaxCasino",
+  "description": "Spin Frenzy, slots, poker and blackjack with your Discord server. Play money only.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e060a",
+  "theme_color": "#0e060a",
+  "icons": [
+    { "src": "/static/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/app/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

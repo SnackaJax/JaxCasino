@@ -50,7 +50,7 @@ class Cockfight(commands.Cog):
         self.fighting: set[tuple[int, int]] = set()
 
     async def _no_chicken(self, interaction: discord.Interaction, whose: str = "You don't") -> None:
-        price = (await get_prices(self.bot.db, interaction.guild_id))["chicken"]
+        price = (await get_prices(self.bot.db, interaction.guild_id, interaction.user.id))["chicken"]
         if price > 0:
             await send_error(interaction, f"{whose} have a chicken. Buy one with `/buy chicken` "
                                           f"for {price_text(price)}.")

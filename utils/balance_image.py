@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from PIL import Image, ImageDraw
 
 from utils.stats_image import (BRAND, GRID, INK, INK_2, INK_3, PAD, PANEL, SERIES, SURFACE, W, draw_kpis, empty,
-                               nice_step, panel, short)
+                               LogAxis, nice_step, panel, short, use_log)
 from utils.table_image import K, box, fit, font, s, text, text_width
 from utils.bignum import credits_text
 
@@ -48,17 +48,21 @@ def _time_label(ts: float, span: float) -> str:
 def draw_chart(img: Image.Image, d: ImageDraw.ImageDraw, x0, y0, x1, y1, points,
                axis_start: float | None = None, title: str = "Balance over time",
                steady: str = "No balance changes in this period · steady at {end:,} credits",
-               max_pct: float | None = None) -> None:
-    """max_pct: leave the percentage out of the change label when it is this big or bigger."""
+               max_pct: float | None = None, log: bool | str = False) -> None:
+    """max_pct: leave the percentage out of the change label when it is this big or bigger.
+    log: True for a log scale, "auto" for one only when a spike would flatten the rest (see use_log)."""
     start, end = points[0][1], points[-1][1]
     change = end - start
     pct = change / start * 100 if start > 0 else 0
     sub = (f"{signed(change)} ({pct:+,.0f}%)" if abs(pct) >= 1000 else f"{signed(change)} ({pct:+.1f}%)") if start > 0 else signed(change)
     if max_pct is not None and abs(pct) >= max_pct:
         sub = signed(change)
-    panel(d, x0, y0, x1, y1, title, sub)
     lo = min(b for _, b in points)
     hi = max(b for _, b in points)
+    if log == "auto":
+        log = use_log([b for _, b in points])
+    log = bool(log) and hi > 0 and any(0 < b < hi for _, b in points)
+    panel(d, x0, y0, x1, y1, title, sub, "log scale" if log else "")
     if len(points) < 2 or lo == hi:
         return empty(d, (x0 + x1) / 2, (y0 + y1) / 2 + 14, steady.format(end=end))
     left, right = x0 + 64, x1 - 24
@@ -67,24 +71,35 @@ def draw_chart(img: Image.Image, d: ImageDraw.ImageDraw, x0, y0, x1, y1, points,
     # The axis covers the whole period (so 24 hours, 7 days and 30 days really look different); the line
     # starts where the player's history starts. It always covers at least an hour.
     t0 = min(axis_start if axis_start is not None else points[0][0], points[0][0], t1 - 3600)
-    step = nice_step(max(hi - lo, 1) / 4)
-    vmin = math.floor(lo / step) * step
-    vmax = max(math.ceil(hi / step) * step, vmin + step)
-    if vmin < 0 <= lo:
-        vmin = 0
+    if log:
+        # Powers of ten; zero (or less) sits on the bottom line, which is the decade below the smallest balance.
+        axis = LogAxis(min(b for _, b in points if b > 0), hi, max_ticks=4)
+        ticks = axis.ticks()
+
+        def Y(v):
+            return base - (base - top) * axis.frac(v)
+    else:
+        step = nice_step(max(hi - lo, 1) / 4)
+        vmin = math.floor(lo / step) * step
+        vmax = max(math.ceil(hi / step) * step, vmin + step)
+        if vmin < 0 <= lo:
+            vmin = 0
+        ticks = []
+        tick = vmin
+        while tick <= vmax + 1e-9:
+            ticks.append(tick)
+            tick += step
+
+        def Y(v):
+            return base - (base - top) * (v - vmin) / (vmax - vmin)
 
     def X(t):
         return left + (right - left) * (t - t0) / (t1 - t0)
 
-    def Y(v):
-        return base - (base - top) * (v - vmin) / (vmax - vmin)
-
-    tick = vmin
-    while tick <= vmax + 1e-9:
+    for tick in ticks:
         gy = Y(tick)
         d.line(box(left, gy, right, gy), fill=GRID, width=s(1))
         text(d, left - 8, gy, short(tick), font("regular", 11), INK_3, anchor="rm")
-        tick += step
     span = t1 - t0
     for i in range(6):
         t = t0 + span * i / 5

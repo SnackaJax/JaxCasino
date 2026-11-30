@@ -64,6 +64,35 @@ def nice_step(raw: float) -> float:
     return 10 * mag
 
 
+LOG_RATIO = 20   # switch a chart to a log scale when its peak is more than this many times its median value
+
+
+def use_log(values) -> bool:
+    """True when one spike would flatten the rest: the peak is over LOG_RATIO × the median of the non-zero values."""
+    nz = sorted(v for v in values if v > 0)
+    return len(nz) >= 2 and nz[-1] > LOG_RATIO * nz[len(nz) // 2]
+
+
+class LogAxis:
+    """A log10 axis whose gridlines fall on whole powers of ten (1k, 10k, ... or every few decades when the range is
+    wide). frac(v) is where v sits between the bottom (0) and top (1); zero and below sit on the bottom."""
+
+    def __init__(self, low, high, max_ticks: int = 5):
+        lo = math.floor(math.log10(low))
+        hi = max(math.ceil(math.log10(high)), lo + 1)
+        self.every = max(1, math.ceil((hi - lo) / max_ticks))
+        # anchored at the top, so any spare room goes under the data instead of above the peak
+        self.lo, self.hi = hi - self.every * math.ceil((hi - lo) / self.every), hi
+
+    def frac(self, v) -> float:
+        if v <= 0:
+            return 0.0
+        return min(max((math.log10(v) - self.lo) / (self.hi - self.lo), 0.0), 1.0)
+
+    def ticks(self) -> list[int]:
+        return [10 ** e for e in range(self.lo, self.hi + 1, self.every)]
+
+
 def bar_h(d: ImageDraw.ImageDraw, x, y, length, thick, fill) -> None:
     """Horizontal bar from a left baseline: square at the baseline, 4px rounded at the data end."""
     if length <= 0:
@@ -84,9 +113,13 @@ def bar_v(d: ImageDraw.ImageDraw, x, base, height, thick, fill) -> None:
         d.rectangle(box(x, base - min(r, height), x + thick, base), fill=fill)
 
 
-def panel(d, x0, y0, x1, y1, title: str, subtitle: str = "") -> None:
+def panel(d, x0, y0, x1, y1, title: str, subtitle: str = "", note: str = "") -> None:
+    """note: a muted remark right after the title, e.g. "log scale"."""
     d.rounded_rectangle(box(x0, y0, x1, y1), radius=s(12), fill=PANEL)
     text(d, x0 + 18, y0 + 26, title, font("bold", 16), INK, anchor="lm")
+    if note:
+        nx = x0 + 18 + text_width(d, title, font("bold", 16)) + 8
+        text(d, nx, y0 + 27, f"· {note}", font("regular", 12), INK_3, anchor="lm")
     if subtitle:
         text(d, x1 - 18, y0 + 26, subtitle, font("regular", 13), INK_3, anchor="rm")
 
@@ -111,7 +144,8 @@ def draw_kpis(d, y, kpis) -> None:
 
 
 def draw_games(d, x0, y0, x1, y1, rows) -> None:
-    panel(d, x0, y0, x1, y1, "Wagered by game", "plays")
+    log = use_log([r[1] for r in rows])
+    panel(d, x0, y0, x1, y1, "Wagered by game", "plays", "log scale" if log else "")
     if not rows:
         return empty(d, (x0 + x1) / 2, (y0 + y1) / 2 + 14)
     top = y0 + 58
@@ -122,11 +156,19 @@ def draw_games(d, x0, y0, x1, y1, rows) -> None:
     bx = x0 + 18 + label_w
     bmax = x1 - 18 - plays_w - value_w - bx
     biggest = max(r[1] for r in rows) or 1
+    if log:   # bars start one decade below the smallest game, so even that one gets a visible bar
+        lo = math.floor(math.log10(min(r[1] for r in rows if r[1] > 0))) - 1
+        hi = math.log10(biggest)
     f_label, f_val = font("regular", 14), font("bold", 13)
     for i, (name, wagered, plays) in enumerate(rows):
         cy = top + band * i + band / 2
         text(d, x0 + 18, cy, fit(d, name, f_label, label_w - 8), f_label, INK_2, anchor="lm")
-        length = max(2, bmax * wagered / biggest) if wagered else 0
+        if not wagered:
+            length = 0
+        elif log:
+            length = max(2, bmax * (math.log10(wagered) - lo) / (hi - lo))
+        else:
+            length = max(2, bmax * wagered / biggest)
         bar_h(d, bx, cy - thick / 2, length, thick, SERIES)
         text(d, bx + length + 8, cy, short(wagered), f_val, INK, anchor="lm")
         text(d, x1 - 18, cy, f"{credits_text(plays)}", font("regular", 13), INK_3, anchor="rm")
@@ -134,35 +176,40 @@ def draw_games(d, x0, y0, x1, y1, rows) -> None:
 
 def draw_daily(d, x0, y0, x1, y1, days) -> None:
     total = sum(v for _, v in days)
-    panel(d, x0, y0, x1, y1, f"Wagered per day", f"last {len(days)} days")
+    log = use_log([v for _, v in days])
+    panel(d, x0, y0, x1, y1, f"Wagered per day", f"last {len(days)} days", "log scale" if log else "")
     if not total:
         return empty(d, (x0 + x1) / 2, (y0 + y1) / 2 + 14, f"No games in the last {len(days)} days")
     left, right = x0 + 52, x1 - 18
     top, base = y0 + 66, y1 - 34
     peak_v = max(v for _, v in days)
-    step = nice_step(peak_v / 3)
-    scale_max = max(step * math.ceil(peak_v / step), 1)
+    if log:
+        # gridlines on powers of ten; the bottom line is the decade below the quietest day, not 0
+        axis = LogAxis(min(v for _, v in days if v > 0), peak_v, max_ticks=4)
+        frac = axis.frac
+        ticks = axis.ticks()
+    else:
+        step = nice_step(peak_v / 3)
+        scale_max = max(step * math.ceil(peak_v / step), 1)
+        frac = lambda v: v / scale_max
+        ticks = [0] + [step * i for i in range(1, int(round(scale_max / step)) + 1)]
     # recessive grid on round numbers, labelled on the left
-    tick = step
-    while tick <= scale_max:
-        gy = base - (base - top) * tick / scale_max
+    for tick in ticks:
+        gy = base - (base - top) * frac(tick)
         d.line(box(left, gy, right, gy), fill=GRID, width=s(1))
         text(d, left - 8, gy, short(tick), font("regular", 11), INK_3, anchor="rm")
-        tick += step
-    d.line(box(left, base, right, base), fill=GRID, width=s(1))
-    text(d, left - 8, base, "0", font("regular", 11), INK_3, anchor="rm")
     slot = (right - left) / len(days)
     thick = min(24, slot - 2)  # 2px surface gap when bars touch
     peak = max(range(len(days)), key=lambda i: days[i][1])
     every = max(1, math.ceil(len(days) / 7))
     for i, (label, v) in enumerate(days):
         x = left + slot * i + (slot - thick) / 2
-        bar_v(d, x, base, (base - top) * v / scale_max if v else 0, thick, SERIES)
+        bar_v(d, x, base, max((base - top) * frac(v), 3 if log else 0) if v else 0, thick, SERIES)
         if (len(days) - 1 - i) % every == 0:  # counted back from today, so today always has a label
             text(d, x + thick / 2, base + 16, label, font("regular", 11), INK_3)
     # direct label on the peak day only
     px = left + slot * peak + slot / 2
-    py = base - (base - top) * days[peak][1] / scale_max
+    py = base - (base - top) * frac(days[peak][1])
     f = font("bold", 12)
     px = min(max(px, left + text_width(d, short(peak_v), f) / 2), right - text_width(d, short(peak_v), f) / 2)
     text(d, px, py - 10, short(peak_v), f, INK)
@@ -194,7 +241,7 @@ def draw_circulation(img, d, x0, y0, x1, y1, points, axis_start) -> None:
         panel(d, x0, y0, x1, y1, "Credits in circulation")
         return empty(d, (x0 + x1) / 2, (y0 + y1) / 2 + 14, "No balance history yet")
     draw_chart(img, d, x0, y0, x1, y1, points, axis_start, title="Credits in circulation",
-               steady="No change in this period · steady at {end:,} credits", max_pct=1000)
+               steady="No change in this period · steady at {end:,} credits", max_pct=1000, log="auto")
 
 
 def render_stats(info: StatsInfo) -> bytes:

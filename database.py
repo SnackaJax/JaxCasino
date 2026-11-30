@@ -22,6 +22,20 @@ LEADERBOARD_HIDDEN = "leaderboard_hidden"
 NOT_HIDDEN = ("user_id NOT IN (SELECT CAST(j.value AS INTEGER) FROM settings s, json_each(s.value) j "
               f"WHERE s.guild_id=? AND s.key='{LEADERBOARD_HIDDEN}')")
 
+# Players an admin left out of the stats: a per-server setting, a JSON list of user ids (as strings). Their games and
+# credits don't count in /serverstats or the admin panel's overview, insights and games pages (their own /stats, their
+# player page and the panel's player list and activity still show them). The stats read these counted_<table> views
+# instead of the tables. They're TEMP (made per connection, never stored), so table migrations never trip over them.
+STATS_EXCLUDED = "stats_excluded"
+STATS_VIEWS = f"""
+CREATE TEMP VIEW IF NOT EXISTS stats_excluded AS
+    SELECT s.guild_id AS guild_id, CAST(j.value AS INTEGER) AS user_id
+    FROM main.settings s, json_each(s.value) j WHERE s.key='{STATS_EXCLUDED}';
+""" + "".join(f"""
+CREATE TEMP VIEW IF NOT EXISTS counted_{t} AS
+    SELECT * FROM main.{t} WHERE (guild_id, user_id) NOT IN (SELECT guild_id, user_id FROM stats_excluded);
+""" for t in ("game_log", "money_log", "balance_log", "users", "escrow", "admin_log"))
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     guild_id      INTEGER NOT NULL,
@@ -215,6 +229,7 @@ class Database:
         if new_balance_log:
             await self._rebuild_balance_history()
         await self._migrate_money_log()
+        await self.conn.executescript(STATS_VIEWS)
 
     async def _migrate_big_money(self) -> None:
         """Databases made before credits could pass SQLite's 64-bit INTEGER limit: rebuilds every table with a money
@@ -673,6 +688,18 @@ class Database:
             users.discard(int(user_id))
         await self.set_setting(guild_id, LEADERBOARD_HIDDEN, sorted(str(u) for u in users))
 
+    async def stats_excluded(self, guild_id: int) -> set[int]:
+        return {int(u) for u in await self.get_setting(guild_id, STATS_EXCLUDED, [])}
+
+    async def set_stats_excluded(self, guild_id: int, user_id: int, excluded: bool) -> None:
+        """Leaves a player out of /serverstats and the admin panel's stats, or counts them again."""
+        users = await self.stats_excluded(guild_id)
+        if excluded:
+            users.add(int(user_id))
+        else:
+            users.discard(int(user_id))
+        await self.set_setting(guild_id, STATS_EXCLUDED, sorted(str(u) for u in users))
+
     # ------------------------------------------------------------------- shop
     async def spend(self, guild_id: int, user_id: int, amount: int, kind: str = "shop") -> bool:
         """Atomically removes `amount` for a purchase if the user can afford it, and logs it."""
@@ -1004,13 +1031,13 @@ class Database:
         cur = await q("""SELECT user_id, balance FROM (
                              SELECT user_id, balance,
                                     ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY ts DESC, id DESC) AS rn
-                             FROM balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, since))
+                             FROM counted_balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, since))
         held = {r["user_id"]: r["balance"] for r in await cur.fetchall()}
-        cur = await q("""SELECT COALESCE(SUM(balance), 0) AS t FROM users u WHERE guild_id=? AND NOT EXISTS
-                             (SELECT 1 FROM balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""",
+        cur = await q("""SELECT COALESCE(SUM(balance), 0) AS t FROM counted_users u WHERE guild_id=? AND NOT EXISTS
+                             (SELECT 1 FROM counted_balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""",
                       (guild_id,))
         unlogged = (await cur.fetchone())["t"]
-        cur = await q("SELECT ts, user_id, balance FROM balance_log WHERE guild_id=? AND ts >= ? AND ts < ? "
+        cur = await q("SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? AND ts < ? "
                       "ORDER BY ts, id", (guild_id, since, until if until is not None else float("inf")))
         rows = await cur.fetchall()
         total = sum(held.values()) + unlogged
@@ -1091,43 +1118,43 @@ class Database:
         totals = await one(f"""SELECT COUNT(*) AS games, COALESCE(SUM(wagered),0) AS wagered,
                                   COUNT(DISTINCT user_id) AS players,
                                   COALESCE(SUM(CASE WHEN big_cmp(payout, wagered) > 0 THEN 1 ELSE 0 END),0) AS wins
-                               FROM game_log WHERE {played}""")
-        paid = await one("SELECT COALESCE(SUM(payout),0) AS paid FROM game_log WHERE guild_id=? AND ts>=?")
+                               FROM counted_game_log WHERE {played}""")
+        paid = await one("SELECT COALESCE(SUM(payout),0) AS paid FROM counted_game_log WHERE guild_id=? AND ts>=?")
         games = await many("""SELECT game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
                                      SUM(wagered) AS wagered, SUM(payout) AS paid
-                              FROM game_log WHERE guild_id=? AND ts>=?
+                              FROM counted_game_log WHERE guild_id=? AND ts>=?
                               GROUP BY game ORDER BY big_key(SUM(wagered)) DESC""")
         biggest_win = await one("""SELECT user_id, game, wagered, payout, big_sub(payout, wagered) AS profit
-                                   FROM game_log WHERE guild_id=? AND ts>=? AND big_cmp(payout, wagered) > 0
+                                   FROM counted_game_log WHERE guild_id=? AND ts>=? AND big_cmp(payout, wagered) > 0
                                    ORDER BY big_key(big_sub(payout, wagered)) DESC LIMIT 1""")
         biggest_loss = await one("""SELECT user_id, game, wagered, payout, big_sub(wagered, payout) AS loss
-                                    FROM game_log WHERE guild_id=? AND ts>=? AND big_cmp(wagered, payout) > 0
+                                    FROM counted_game_log WHERE guild_id=? AND ts>=? AND big_cmp(wagered, payout) > 0
                                     ORDER BY big_key(big_sub(wagered, payout)) DESC LIMIT 1""")
         best_mult = await one(f"""SELECT user_id, game, wagered, payout, CAST(payout AS REAL) / wagered AS mult
-                                  FROM game_log WHERE {played} AND game != 'poker' AND big_cmp(wagered, ?) >= 0
+                                  FROM counted_game_log WHERE {played} AND game != 'poker' AND big_cmp(wagered, ?) >= 0
                                   ORDER BY mult DESC, payout DESC LIMIT 1""", (guild_id, since, config.MIN_BET))
         per_user = await many("""SELECT user_id, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
                                         SUM(wagered) AS wagered, big_sub(SUM(payout), SUM(wagered)) AS net
-                                 FROM game_log WHERE guild_id=? AND ts>=? GROUP BY user_id""")
+                                 FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY user_id""")
         hours = await many(f"""SELECT CAST(strftime('%H', ts, 'unixepoch', 'localtime') AS INTEGER) AS hour,
-                                      COUNT(*) AS n FROM game_log WHERE {played} GROUP BY hour""")
+                                      COUNT(*) AS n FROM counted_game_log WHERE {played} GROUP BY hour""")
         start_day = time.time() - (days - 1) * 86400
         daily = await many(f"""SELECT date(ts, 'unixepoch', 'localtime') AS day, SUM(wagered) AS wagered,
                                       COUNT(*) AS games
-                               FROM game_log WHERE {played} GROUP BY day""",
+                               FROM counted_game_log WHERE {played} GROUP BY day""",
                            (guild_id, start_day - 86400))
         money = await many("""SELECT kind, COUNT(*) AS n, SUM(amount) AS amount,
                                      COALESCE(SUM(CASE WHEN big_cmp(amount, 0) > 0 THEN amount END), 0) AS added,
                                      COALESCE(big_neg(SUM(CASE WHEN big_cmp(amount, 0) < 0 THEN amount END)), 0)
                                          AS removed
-                              FROM money_log WHERE guild_id=? AND ts>=? GROUP BY kind""")
+                              FROM counted_money_log WHERE guild_id=? AND ts>=? GROUP BY kind""")
         economy = await one("""SELECT COALESCE(SUM(balance),0) AS circulating, COUNT(*) AS accounts
-                               FROM users WHERE guild_id=?""", (guild_id,))
-        richest = await one(f"SELECT user_id, balance FROM users WHERE guild_id=? AND {NOT_HIDDEN} "
+                               FROM counted_users WHERE guild_id=?""", (guild_id,))
+        richest = await one(f"SELECT user_id, balance FROM counted_users WHERE guild_id=? AND {NOT_HIDDEN} "
                             "ORDER BY big_key(balance) DESC LIMIT 1", (guild_id, guild_id))
-        in_play = await one("SELECT COALESCE(SUM(amount),0) AS a FROM escrow WHERE guild_id=?", (guild_id,))
+        in_play = await one("SELECT COALESCE(SUM(amount),0) AS a FROM counted_escrow WHERE guild_id=?", (guild_id,))
         pot = await one("SELECT COALESCE(SUM(pot),0) AS p FROM lottery WHERE guild_id=?", (guild_id,))
-        first = await one("SELECT MIN(ts) AS t FROM game_log WHERE guild_id=?", (guild_id,))
+        first = await one("SELECT MIN(ts) AS t FROM counted_game_log WHERE guild_id=?", (guild_id,))
         # Per game, for judging its odds: only plays since its odds last changed (/config odds-reset).
         resets = await self.get_setting(guild_id, "odds_reset", {})
         returns = []
@@ -1138,7 +1165,7 @@ class Database:
                 continue
             r = await one("""SELECT COALESCE(SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END),0) AS plays,
                                     COALESCE(SUM(wagered),0) AS wagered, COALESCE(SUM(payout),0) AS paid
-                             FROM game_log WHERE guild_id=? AND game=? AND ts>=?""", (guild_id, g["game"], start))
+                             FROM counted_game_log WHERE guild_id=? AND game=? AND ts>=?""", (guild_id, g["game"], start))
             returns.append({"game": g["game"], **dict(r)})
 
         users = [dict(r) for r in per_user]

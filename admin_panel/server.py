@@ -35,6 +35,8 @@ Routes
   POST /api/players/{id}/crux/remove {guild}: ends the player's /crux (break from the casino) early
   POST /api/players/{id}/leaderboard {guild, hidden}: hides the player from /leaderboard (and /serverstats' richest
                                      player), or shows them again
+  POST /api/players/{id}/stats {guild, excluded}: leaves the player out of /serverstats and the panel's overview,
+                                     insights and games pages, or counts them again
   GET  /api/edits?guild=             the latest balance edits made in the panel
   GET  /api/activity?guild=&before=&after=   games and other credit movements, newest first
   GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_double_side": false}
@@ -533,6 +535,24 @@ class AdminPanel:
         log.info("Admin panel: ended the crux of %s in %s", uid, gid)
         return json_response({"ok": True})
 
+    async def stats_counting(self, request: web.Request) -> web.Response:
+        """Leaves a player out of the server's stats or counts them again. {guild, excluded}"""
+        uid = self.user_arg(request)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="bad JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("excluded"), bool):
+            raise web.HTTPBadRequest(text="excluded must be true or false")
+        gid = str(body.get("guild", ""))
+        if not gid.isdigit():
+            raise web.HTTPBadRequest(text="guild is missing")
+        if not await queries.player_exists(self.db, int(gid), uid):
+            raise web.HTTPNotFound(text="no such player")
+        await self.db.set_stats_excluded(int(gid), uid, body["excluded"])
+        log.info("Admin panel: %s %s the stats in %s", uid, "left out of" if body["excluded"] else "counted in", gid)
+        return json_response({"ok": True, "excluded": body["excluded"]})
+
     async def leaderboard_visibility(self, request: web.Request) -> web.Response:
         """Hides a player from the leaderboard or shows them again. {guild, hidden}"""
         uid = self.user_arg(request)
@@ -722,6 +742,7 @@ class AdminPanel:
         r.add_post("/api/players/{user_id}/crux", self.give_crux)
         r.add_post("/api/players/{user_id}/crux/remove", self.remove_crux)
         r.add_post("/api/players/{user_id}/leaderboard", self.leaderboard_visibility)
+        r.add_post("/api/players/{user_id}/stats", self.stats_counting)
         r.add_get("/api/edits", self.edits)
         r.add_get("/api/activity", self.activity)
         r.add_get("/api/settings", self.settings)

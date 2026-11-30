@@ -109,7 +109,7 @@ export function OverviewPage({ guild }: { guild: Guild }) {
             </CardHeader>
             <CardContent>
               {players.data ? (
-                <MoneyPie players={players.data} onPick={edit} />
+                <MoneyPie players={players.data.filter((p) => !p.stats_excluded)} onPick={edit} />
               ) : (
                 <Skeleton className="h-[280px] w-full" />
               )}

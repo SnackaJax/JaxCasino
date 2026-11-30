@@ -62,6 +62,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
     cruxes = await db.cruxes(guild_id)
     hidden = await db.leaderboard_hidden(guild_id)
+    excluded = await db.stats_excluded(guild_id)
     mix: dict[int, dict] = {}
     net: dict[int, int] = {}
     last: dict[int, float] = {r["user_id"]: r["last"] for r in seen}
@@ -84,6 +85,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
             "crux_until": cruxes[uid][1] if uid in cruxes else None,
             "crux_started": cruxes[uid][0] if uid in cruxes else None,
             "leaderboard_hidden": uid in hidden,
+            "stats_excluded": uid in excluded,
             "mix": mix.get(uid, {}),
         })
     return out
@@ -94,29 +96,29 @@ async def overview(db: Database, guild_id: int, period: str) -> dict:
     now = time.time()
     since = now - span if span else 0
     played = "guild_id=? AND ts>=? AND wagered>0"
-    economy = await _one(db, "SELECT COALESCE(SUM(balance),0) AS held, COUNT(*) AS accounts FROM users WHERE guild_id=?",
+    economy = await _one(db, "SELECT COALESCE(SUM(balance),0) AS held, COUNT(*) AS accounts FROM counted_users WHERE guild_id=?",
                          (guild_id,))
-    in_play = await _one(db, "SELECT COALESCE(SUM(amount),0) AS a FROM escrow WHERE guild_id=?", (guild_id,))
+    in_play = await _one(db, "SELECT COALESCE(SUM(amount),0) AS a FROM counted_escrow WHERE guild_id=?", (guild_id,))
     pot = await _one(db, "SELECT COALESCE(SUM(pot),0) AS p FROM lottery WHERE guild_id=?", (guild_id,))
     totals = await _one(db, f"""SELECT COUNT(*) AS games, COALESCE(SUM(wagered),0) AS wagered,
                                        COUNT(DISTINCT user_id) AS players
-                                FROM game_log WHERE {played}""", (guild_id, since))
-    paid = await _one(db, "SELECT COALESCE(SUM(payout),0) AS paid FROM game_log WHERE guild_id=? AND ts>=?",
+                                FROM counted_game_log WHERE {played}""", (guild_id, since))
+    paid = await _one(db, "SELECT COALESCE(SUM(payout),0) AS paid FROM counted_game_log WHERE guild_id=? AND ts>=?",
                       (guild_id, since))
     active = {}
     for key, secs in (("day", 86400), ("week", 7 * 86400)):
-        r = await _one(db, """SELECT COUNT(DISTINCT user_id) AS n FROM balance_log
+        r = await _one(db, """SELECT COUNT(DISTINCT user_id) AS n FROM counted_balance_log
                               WHERE guild_id=? AND ts>=? AND source IS NULL""", (guild_id, now - secs))
         active[key] = r["n"]
     games = await _all(db, """SELECT game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
                                      SUM(wagered) AS wagered, SUM(payout) AS paid,
                                      COUNT(DISTINCT user_id) AS players
-                              FROM game_log WHERE guild_id=? AND ts>=? GROUP BY game
+                              FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY game
                               ORDER BY big_key(SUM(wagered)) DESC""", (guild_id, since))
     money = await _all(db, """SELECT kind, COUNT(*) AS n,
                                      COALESCE(SUM(CASE WHEN big_cmp(amount, 0) > 0 THEN amount END), 0) AS added,
                                      COALESCE(big_neg(SUM(CASE WHEN big_cmp(amount, 0) < 0 THEN amount END)), 0) AS removed
-                              FROM money_log WHERE guild_id=? AND ts>=? GROUP BY kind""", (guild_id, since))
+                              FROM counted_money_log WHERE guild_id=? AND ts>=? GROUP BY kind""", (guild_id, since))
     # per day: games won / lost / even, credits bet and paid out (local days, oldest first, empty days included)
     days = CHART_DAYS.get(period, 30)
     today = datetime.date.today()
@@ -127,7 +129,7 @@ async def overview(db: Database, guild_id: int, period: str) -> dict:
                                      SUM(CASE WHEN big_cmp(payout, wagered) < 0 THEN 1 ELSE 0 END) AS lost,
                                      SUM(CASE WHEN big_cmp(payout, wagered) = 0 THEN 1 ELSE 0 END) AS even,
                                      SUM(wagered) AS wagered, SUM(payout) AS paid
-                              FROM game_log WHERE {played} GROUP BY day""", (guild_id, start_ts))
+                              FROM counted_game_log WHERE {played} GROUP BY day""", (guild_id, start_ts))
     by_day = {r["day"]: r for r in rows}
     daily = []
     for i in range(days):
@@ -136,7 +138,7 @@ async def overview(db: Database, guild_id: int, period: str) -> dict:
         daily.append({"day": d, "won": r.get("won", 0), "lost": r.get("lost", 0), "even": r.get("even", 0),
                       "wagered": r.get("wagered", 0), "paid": r.get("paid", 0)})
     circulation = await db.circulation_history(guild_id, since, buckets=200)
-    edits = await _one(db, "SELECT COUNT(*) AS n, COALESCE(SUM(big_sub(after, before)), 0) AS net FROM admin_log "
+    edits = await _one(db, "SELECT COUNT(*) AS n, COALESCE(SUM(big_sub(after, before)), 0) AS net FROM counted_admin_log "
                            "WHERE guild_id=? AND ts>=?", (guild_id, since))
     return {
         "period": period, "since": since or None,

@@ -128,6 +128,8 @@ export type Player = Person & {
   crux_started: number | null
   /** an admin hid them from /leaderboard (and /serverstats' richest player) */
   leaderboard_hidden: boolean
+  /** an admin left them out of the server's stats (/serverstats, the overview, insights and games pages) */
+  stats_excluded: boolean
   mix: Record<string, number>
 }
 

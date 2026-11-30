@@ -84,8 +84,8 @@ async def _window(db: Database, guild_id: int, period: str) -> tuple[float, floa
     if span:
         since = now - span
     else:
-        r = await _one(db, """SELECT MIN(t) AS t FROM (SELECT MIN(ts) AS t FROM game_log WHERE guild_id=?
-                              UNION ALL SELECT MIN(ts) FROM money_log WHERE guild_id=?)""", (guild_id, guild_id))
+        r = await _one(db, """SELECT MIN(t) AS t FROM (SELECT MIN(ts) AS t FROM counted_game_log WHERE guild_id=?
+                              UNION ALL SELECT MIN(ts) FROM counted_money_log WHERE guild_id=?)""", (guild_id, guild_id))
         since = r.get("t") or now - 86400
     return since, now, Buckets(since, now, "hour" if span and span <= 2 * 86400 else "day")
 
@@ -102,9 +102,9 @@ async def _total_at(db: Database, guild_id: int, ts: float) -> int:
     """Credits all players held at `ts` (players without any balance history count at their current balance)."""
     r = await _one(db, """SELECT COALESCE(SUM(balance), 0) AS t FROM (
                               SELECT balance, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY ts DESC, id DESC) AS rn
-                              FROM balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, ts))
-    u = await _one(db, """SELECT COALESCE(SUM(balance), 0) AS t FROM users u WHERE guild_id=? AND NOT EXISTS
-                              (SELECT 1 FROM balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""",
+                              FROM counted_balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, ts))
+    u = await _one(db, """SELECT COALESCE(SUM(balance), 0) AS t FROM counted_users u WHERE guild_id=? AND NOT EXISTS
+                              (SELECT 1 FROM counted_balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""",
                    (guild_id,))
     return r["t"] + u["t"]
 
@@ -119,7 +119,7 @@ async def overview_extras(db: Database, guild_id: int, period: str) -> dict:
     # house result per slot and game
     for r in await _all(db, f"""SELECT {b.sql} AS k, game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
                                        SUM(wagered) AS wagered, SUM(payout) AS paid
-                                FROM game_log WHERE guild_id=? AND ts>=? GROUP BY k, game""", (guild_id, since)):
+                                FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY k, game""", (guild_id, since)):
         i = b.index_of_key(r["k"])
         if i is None:
             continue
@@ -130,25 +130,25 @@ async def overview_extras(db: Database, guild_id: int, period: str) -> dict:
         s["by_game"][r["game"]] = s["by_game"].get(r["game"], 0) + r["wagered"] - r["paid"]
 
     # players per slot, and new players (their first game ever)
-    for r in await _all(db, f"""SELECT {b.sql} AS k, COUNT(DISTINCT user_id) AS n FROM game_log
+    for r in await _all(db, f"""SELECT {b.sql} AS k, COUNT(DISTINCT user_id) AS n FROM counted_game_log
                                 WHERE {PLAYED} GROUP BY k""", (guild_id, since)):
         i = b.index_of_key(r["k"])
         if i is not None:
             timeline[i]["players"] = r["n"]
-    for r in await _all(db, """SELECT MIN(ts) AS first FROM game_log WHERE guild_id=? AND wagered>0
+    for r in await _all(db, """SELECT MIN(ts) AS first FROM counted_game_log WHERE guild_id=? AND wagered>0
                                GROUP BY user_id HAVING first >= ?""", (guild_id, since)):
         i = b.index_of_ts(r["first"])
         if i is not None:
             timeline[i]["new_players"] += 1
 
     # going broke: /restart (and the Activity's restart button) is only open to broke players
-    for r in await _all(db, f"""SELECT {b.sql} AS k, COUNT(*) AS n, SUM(amount) AS credits FROM money_log
+    for r in await _all(db, f"""SELECT {b.sql} AS k, COUNT(*) AS n, SUM(amount) AS credits FROM counted_money_log
                                 WHERE guild_id=? AND ts>=? AND kind='restart' GROUP BY k""", (guild_id, since)):
         i = b.index_of_key(r["k"])
         if i is not None:
             timeline[i]["restarts"] = r["n"]
             timeline[i]["restart_credits"] = r["credits"]
-    broke = await _all(db, """SELECT user_id, COUNT(*) AS n, SUM(amount) AS credits, MAX(ts) AS last FROM money_log
+    broke = await _all(db, """SELECT user_id, COUNT(*) AS n, SUM(amount) AS credits, MAX(ts) AS last FROM counted_money_log
                               WHERE guild_id=? AND ts>=? AND kind='restart'
                               GROUP BY user_id ORDER BY n DESC, last DESC LIMIT 10""", (guild_id, since))
     _ids(broke, "user_id")
@@ -159,15 +159,15 @@ async def overview_extras(db: Database, guild_id: int, period: str) -> dict:
                                      CAST(strftime('%H', ts, 'unixepoch', 'localtime') AS INTEGER) AS hour,
                                      COUNT(*) AS games, SUM(wagered) AS wagered,
                                      COUNT(DISTINCT user_id) AS players
-                              FROM game_log WHERE {PLAYED} GROUP BY dow, hour""", (guild_id, heat_since))
+                              FROM counted_game_log WHERE {PLAYED} GROUP BY dow, hour""", (guild_id, heat_since))
 
     # where the credits came from and went: start, every kind of movement outside games, games, end
     start = await _total_at(db, guild_id, since) if PERIODS.get(period) else 0
-    end = (await _one(db, "SELECT COALESCE(SUM(balance), 0) AS t FROM users WHERE guild_id=?", (guild_id,)))["t"]
-    money = await _all(db, """SELECT kind, SUM(amount) AS amount, COUNT(*) AS n FROM money_log
+    end = (await _one(db, "SELECT COALESCE(SUM(balance), 0) AS t FROM counted_users WHERE guild_id=?", (guild_id,)))["t"]
+    money = await _all(db, """SELECT kind, SUM(amount) AS amount, COUNT(*) AS n FROM counted_money_log
                               WHERE guild_id=? AND ts>=? AND kind != 'pay' GROUP BY kind
                               ORDER BY big_key(big_abs(SUM(amount))) DESC""", (guild_id, since))
-    games_net = (await _one(db, "SELECT COALESCE(SUM(big_sub(payout, wagered)), 0) AS t FROM game_log "
+    games_net = (await _one(db, "SELECT COALESCE(SUM(big_sub(payout, wagered)), 0) AS t FROM counted_game_log "
                                 "WHERE guild_id=? AND ts>=?", (guild_id, since)))["t"]
     steps = [{"kind": m["kind"], "amount": m["amount"], "n": m["n"]} for m in money if m["amount"]]
     steps.append({"kind": "games", "amount": games_net, "n": None})
@@ -181,7 +181,7 @@ async def overview_extras(db: Database, guild_id: int, period: str) -> dict:
     case = " ".join(f"WHEN wagered < {hi} THEN {i}" for i, hi in enumerate(BET_EDGES[1:]))
     sizes = {r["g"]: r for r in await _all(
         db, f"""SELECT CASE {case} ELSE {len(BET_EDGES) - 1} END AS g, COUNT(*) AS rounds, SUM(wagered) AS wagered
-                FROM game_log WHERE {PLAYED} GROUP BY g""", (guild_id, since))}
+                FROM counted_game_log WHERE {PLAYED} GROUP BY g""", (guild_id, since))}
     bets = []
     for i, lo in enumerate(BET_EDGES):
         hi = BET_EDGES[i + 1] if i + 1 < len(BET_EDGES) else None
@@ -215,11 +215,11 @@ async def _wealth(db: Database, guild_id: int, since: float, b: Buckets) -> list
     held = {r["user_id"]: r["balance"] for r in await _all(
         db, """SELECT user_id, balance FROM (
                    SELECT user_id, balance, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY ts DESC, id DESC) AS rn
-                   FROM balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, since))}
+                   FROM counted_balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, since))}
     unlogged = [r["balance"] for r in await _all(
-        db, """SELECT balance FROM users u WHERE guild_id=? AND NOT EXISTS
-                   (SELECT 1 FROM balance_log l WHERE l.guild_id=u.guild_id AND l.user_id=u.user_id)""", (guild_id,))]
-    cur = await db.conn.execute("SELECT ts, user_id, balance FROM balance_log WHERE guild_id=? AND ts >= ? "
+        db, """SELECT balance FROM counted_users u WHERE guild_id=? AND NOT EXISTS
+                   (SELECT 1 FROM counted_balance_log l WHERE l.guild_id=u.guild_id AND l.user_id=u.user_id)""", (guild_id,))]
+    cur = await db.conn.execute("SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? "
                                 "ORDER BY ts, id", (guild_id, since))
     out = []
     ends = b.starts[1:] + [time.time() + 1]
@@ -240,17 +240,17 @@ async def _wealth(db: Database, guild_id: int, since: float, b: Buckets) -> list
 async def _records(db: Database, guild_id: int, since: float) -> dict:
     cols = "user_id, game, wagered, payout, ts"
     out = {
-        "wins": await _all(db, f"""SELECT {cols} FROM game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0
+        "wins": await _all(db, f"""SELECT {cols} FROM counted_game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0
                                    ORDER BY big_key(big_sub(payout, wagered)) DESC LIMIT 8""", (guild_id, since)),
-        "multipliers": await _all(db, f"""SELECT {cols} FROM game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0
+        "multipliers": await _all(db, f"""SELECT {cols} FROM counted_game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0
                                           ORDER BY CAST(payout AS REAL) / wagered DESC, payout DESC LIMIT 8""",
                                   (guild_id, since)),
-        "losses": await _all(db, f"""SELECT {cols} FROM game_log WHERE {PLAYED} AND big_cmp(payout, wagered) < 0
+        "losses": await _all(db, f"""SELECT {cols} FROM counted_game_log WHERE {PLAYED} AND big_cmp(payout, wagered) < 0
                                      ORDER BY big_key(big_sub(wagered, payout)) DESC LIMIT 8""", (guild_id, since)),
     }
     per_player = f"""SELECT user_id, COUNT(*) AS games, SUM(wagered) AS wagered, SUM(payout) AS paid,
                             big_sub(SUM(payout), SUM(wagered)) AS net
-                     FROM game_log WHERE {PLAYED} GROUP BY user_id"""
+                     FROM counted_game_log WHERE {PLAYED} GROUP BY user_id"""
     out["winners"] = await _all(db, f"{per_player} HAVING big_cmp(net, 0) > 0 ORDER BY big_key(net) DESC LIMIT 8", (guild_id, since))
     out["losers"] = await _all(db, f"{per_player} HAVING big_cmp(net, 0) < 0 ORDER BY big_key(net) LIMIT 8", (guild_id, since))
     luck = f"{per_player} HAVING games >= {MIN_LUCK_GAMES}"
@@ -273,7 +273,7 @@ async def games(db: Database, guild_id: int, period: str) -> dict:
                                     AVG(CASE WHEN wagered>0 AND payout>0 THEN CAST(payout AS REAL) / wagered END)
                                         AS avg_multiplier,
                                     MAX(CASE WHEN wagered>0 THEN CAST(payout AS REAL) / wagered END) AS max_multiplier
-                             FROM game_log WHERE guild_id=? AND ts>=? GROUP BY game
+                             FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY game
                              HAVING SUM(wagered) > 0 ORDER BY big_key(SUM(wagered)) DESC""", (guild_id, since))
     expected = expected_payback()
     by_game = {}
@@ -284,14 +284,14 @@ async def games(db: Database, guild_id: int, period: str) -> dict:
         by_game[r["game"]] = r
     for r in await _all(db, f"""SELECT {b.sql} AS k, game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
                                        SUM(wagered) AS wagered, SUM(payout) AS paid
-                                FROM game_log WHERE guild_id=? AND ts>=? GROUP BY k, game""", (guild_id, since)):
+                                FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY k, game""", (guild_id, since)):
         g, i = by_game.get(r["game"]), b.index_of_key(r["k"])
         if g is not None and i is not None:
             g["timeline"][i].update(plays=r["plays"], wagered=r["wagered"], paid=r["paid"])
     for r in await _all(db, f"""SELECT * FROM (
                                     SELECT game, user_id, wagered, payout, ts, ROW_NUMBER() OVER
                                         (PARTITION BY game ORDER BY big_key(big_sub(payout, wagered)) DESC, ts DESC) AS rn
-                                    FROM game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0) WHERE rn <= 3""",
+                                    FROM counted_game_log WHERE {PLAYED} AND big_cmp(payout, wagered) > 0) WHERE rn <= 3""",
                             (guild_id, since)):
         if r["game"] in by_game:
             by_game[r["game"]]["top_wins"].append(r)
@@ -300,7 +300,7 @@ async def games(db: Database, guild_id: int, period: str) -> dict:
                                         (PARTITION BY game ORDER BY big_key(wagered) DESC) AS rn
                                     FROM (SELECT game, user_id, COUNT(*) AS plays, SUM(wagered) AS wagered,
                                                  big_sub(SUM(payout), SUM(wagered)) AS net
-                                          FROM game_log WHERE {PLAYED} GROUP BY game, user_id)) WHERE rn <= 3""",
+                                          FROM counted_game_log WHERE {PLAYED} GROUP BY game, user_id)) WHERE rn <= 3""",
                             (guild_id, since)):
         if r["game"] in by_game:
             by_game[r["game"]]["top_players"].append(r)

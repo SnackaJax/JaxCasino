@@ -62,6 +62,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
 
       <CruxBanner guildId={guildId} player={player} />
       <LeaderboardSwitch guildId={guildId} player={player} />
+      <StatsSwitch guildId={guildId} player={player} />
 
       <div className="flex flex-wrap gap-1.5">
         {player.username ? <Badge variant="outline">@{player.username}</Badge> : null}
@@ -70,6 +71,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
         </Badge>
         {!player.in_server ? <Badge variant="destructive">Left the server</Badge> : null}
         {player.leaderboard_hidden ? <Badge variant="outline">Hidden from leaderboard</Badge> : null}
+        {player.stats_excluded ? <Badge variant="outline">Not counted in stats</Badge> : null}
         <Badge variant="secondary">Active {ago(player.last_active)}</Badge>
       </div>
 
@@ -150,40 +152,71 @@ function Stat({ label, value, tone, title }: { label: string; value: string; ton
 
 /** Hides the player from /leaderboard (and /serverstats' richest player) or shows them again. Admins still see them here. */
 function LeaderboardSwitch({ guildId, player }: { guildId: string; player: Player }) {
+  return (
+    <PlayerSwitch
+      label="🏆 Show on leaderboard"
+      on={!player.leaderboard_hidden}
+      onText="They're listed in /leaderboard."
+      offText="Left out of /leaderboard and /serverstats' richest player."
+      save={(on) => api.post(`/api/players/${player.id}/leaderboard`, { guild: guildId, hidden: !on })}
+    />
+  )
+}
+
+/** Leaves the player out of the server's stats (/serverstats, and this panel's overview, insights and games pages) or
+ * counts them again. Their own page, the player list and the activity still show everything they do. */
+function StatsSwitch({ guildId, player }: { guildId: string; player: Player }) {
+  return (
+    <PlayerSwitch
+      label="📊 Count in stats"
+      on={!player.stats_excluded}
+      onText="Their games and credits count in /serverstats and the panel's stats."
+      offText="Left out of /serverstats and the overview, insights and games pages. Their own page still shows it all."
+      save={(on) => api.post(`/api/players/${player.id}/stats`, { guild: guildId, excluded: !on })}
+    />
+  )
+}
+
+/** An on/off switch on the player's page that saves straight away and reloads the player list. */
+function PlayerSwitch(props: {
+  label: string
+  on: boolean
+  onText: string
+  offText: string
+  save: (on: boolean) => Promise<unknown>
+}) {
   const qc = useQueryClient()
   const flip = useMutation({
-    mutationFn: (hidden: boolean) => api.post(`/api/players/${player.id}/leaderboard`, { guild: guildId, hidden }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["players"] }),
+    mutationFn: props.save,
+    onSuccess: () => qc.invalidateQueries(),
   })
   // while saving (and until the list reloads) show what was asked for
-  const shown = flip.isPending || flip.isSuccess ? !flip.variables : !player.leaderboard_hidden
-  React.useEffect(() => flip.reset(), [player.leaderboard_hidden]) // eslint-disable-line react-hooks/exhaustive-deps
+  const on = flip.isPending || flip.isSuccess ? !!flip.variables : props.on
+  React.useEffect(() => flip.reset(), [props.on]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-col gap-1 rounded-md border px-3 py-2.5">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 text-xs">
-          <div className="font-medium">🏆 Show on leaderboard</div>
-          <div className="text-muted-foreground">
-            {shown ? "They're listed in /leaderboard." : "Left out of /leaderboard and /serverstats' richest player."}
-          </div>
+          <div className="font-medium">{props.label}</div>
+          <div className="text-muted-foreground">{on ? props.onText : props.offText}</div>
         </div>
         <button
           type="button"
           role="switch"
-          aria-checked={shown}
-          aria-label="Show on leaderboard"
+          aria-checked={on}
+          aria-label={props.label.replace(/^\S+\s/, "")}
           disabled={flip.isPending}
-          onClick={() => flip.mutate(shown)}
+          onClick={() => flip.mutate(!on)}
           className={cn(
             "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors",
             "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60",
-            shown ? "bg-primary border-primary" : "bg-muted border-border"
+            on ? "bg-primary border-primary" : "bg-muted border-border"
           )}
         >
           <span
             className={cn(
               "bg-background inline-block size-4 rounded-full shadow transition-transform",
-              shown ? "translate-x-6" : "translate-x-1"
+              on ? "translate-x-6" : "translate-x-1"
             )}
           />
         </button>

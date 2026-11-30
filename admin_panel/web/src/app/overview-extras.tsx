@@ -17,6 +17,7 @@ import {
 
 import { api, type Guild, type Insights, type People, type Period, type PlayerTotal, type Round } from "@/app/api"
 import { ago, compact, credits, gameColor, gameName, moneyName, pct, signed } from "@/app/format"
+import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { Empty, Heatmap, share, slotTick, slotTitle, times, Tip, TipRow, Who } from "@/app/stats-kit"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
@@ -387,11 +388,14 @@ function BetsChart({ bets }: { bets: Insights["bets"] }) {
   const [metric, setMetric] = React.useState<"rounds" | "wagered">("rounds")
   const totalRounds = bets.reduce((a, b) => a + b.rounds, 0)
   const totalWagered = bets.reduce((a, b) => a + b.wagered, 0)
-  const data = bets.map((b) => ({ ...b, label: betLabel(b.lo, b.hi) }))
+  const log = useLogScale(`overview-bets-${metric}`, bets.map((b) => b[metric]))
+  const axis = log.on ? logAxis(bets.map((b) => b[metric]), 4) : null
+  const data = bets.map((b) => ({ ...b, label: betLabel(b.lo, b.hi), y: axis ? axis.y(b[metric]) : b[metric] }))
   if (!totalRounds) return <Empty>No bets in this period.</Empty>
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-1.5">
+        <LogToggle log={log} />
         <ToggleGroup type="single" size="sm" variant="outline" value={metric} onValueChange={(v) => v && setMetric(v as "rounds" | "wagered")}>
           <ToggleGroupItem value="rounds" className="h-6 px-2 text-[11px]">Bets</ToggleGroupItem>
           <ToggleGroupItem value="wagered" className="h-6 px-2 text-[11px]">Credits</ToggleGroupItem>
@@ -401,7 +405,11 @@ function BetsChart({ bets }: { bets: Insights["bets"] }) {
         <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} fontSize={9} />
-          <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={40} fontSize={11} />
+          {axis ? (
+            <YAxis type="number" domain={axis.domain} ticks={axis.ticks} tickFormatter={axis.tick} allowDataOverflow tickLine={false} axisLine={false} width={40} fontSize={11} />
+          ) : (
+            <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={40} fontSize={11} />
+          )}
           <ChartTooltip
             cursor={{ fill: "var(--muted)", opacity: 0.4 }}
             content={({ payload }) => {
@@ -415,7 +423,7 @@ function BetsChart({ bets }: { bets: Insights["bets"] }) {
               )
             }}
           />
-          <Bar dataKey={metric} fill="var(--chart-4)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
+          <Bar dataKey="y" fill="var(--chart-4)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
         </BarChart>
       </ChartContainer>
     </div>

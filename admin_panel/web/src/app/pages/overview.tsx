@@ -7,6 +7,7 @@ import { api, type BalanceWindow, type Guild, type Overview, type Period, type P
 import { useDragZoom, ZOOM_HINT } from "@/app/drag-zoom"
 import { EditBalanceDialog, type EditTarget } from "@/app/edit-balance"
 import { ago, compact, credits, displayName, gameColor, gameName, moneyName, pct, signed } from "@/app/format"
+import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { MoneyPie } from "@/app/money-pie"
 import { OverviewExtras } from "@/app/overview-extras"
 import { DEFAULT_PERIOD, PeriodToggle } from "@/app/stats-kit"
@@ -34,6 +35,7 @@ export function OverviewPage({ guild }: { guild: Guild }) {
     refetchInterval: 30_000,
   })
   const o = overview.data
+  const gamesLog = useLogScale("overview-games", (o?.games ?? []).map((g) => g.wagered))
   const edit = (p: Player) => setEditing({ id: p.id, name: displayName(p, p.id), avatar: p.avatar, balance: p.balance })
 
   return (
@@ -131,8 +133,11 @@ export function OverviewPage({ guild }: { guild: Guild }) {
             <CardHeader>
               <CardTitle>Games</CardTitle>
               <CardDescription>What was played in the period, by credits wagered.</CardDescription>
+              <CardAction>
+                <LogToggle log={gamesLog} />
+              </CardAction>
             </CardHeader>
-            <CardContent className="px-0">{o ? <GamesTable games={o.games} /> : <Skeleton className="mx-6 h-40" />}</CardContent>
+            <CardContent className="px-0">{o ? <GamesTable games={o.games} log={gamesLog.on} /> : <Skeleton className="mx-6 h-40" />}</CardContent>
           </Card>
             <Card>
               <CardHeader>
@@ -233,7 +238,9 @@ function CirculationChart({ guildId, points }: { guildId: string; points: [numbe
     placeholderData: keepPreviousData,
   })
   const shown = zoom ? zoomed.data?.points ?? [] : points
-  const data = React.useMemo(() => shown.map(([ts, total]) => ({ ts: ts * 1000, total })), [shown])
+  const log = useLogScale("circulation", shown.map(([, total]) => total))
+  const axis = log.on ? logAxis(shown.map(([, total]) => total), 4) : null
+  const data = shown.map(([ts, total]) => ({ ts: ts * 1000, total, y: axis ? axis.y(total) : total }))
   const { ref, drag, dragging, handlers } = useDragZoom({
     start: data[0]?.ts ?? 0,
     end: data[data.length - 1]?.ts ?? 0,
@@ -266,7 +273,11 @@ function CirculationChart({ guildId, points }: { guildId: string; points: [numbe
             </defs>
             <CartesianGrid vertical={false} strokeDasharray="3 3" />
             <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={tick} tickLine={false} axisLine={false} minTickGap={40} fontSize={11} />
-            <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={CIRC_Y_AXIS} fontSize={11} domain={["auto", "auto"]} />
+            {axis ? (
+              <YAxis type="number" domain={axis.domain} ticks={axis.ticks} tickFormatter={axis.tick} allowDataOverflow tickLine={false} axisLine={false} width={CIRC_Y_AXIS} fontSize={11} />
+            ) : (
+              <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={CIRC_Y_AXIS} fontSize={11} domain={["auto", "auto"]} />
+            )}
             <ChartTooltip
               content={({ payload }) => {
                 const p = payload?.[0]?.payload as { ts: number; total: number } | undefined
@@ -279,7 +290,7 @@ function CirculationChart({ guildId, points }: { guildId: string; points: [numbe
                 )
               }}
             />
-            <Area dataKey="total" type="stepAfter" stroke="var(--color-total)" strokeWidth={1.5} fill="url(#fillTotal)" isAnimationActive={false} />
+            <Area dataKey="y" type="stepAfter" stroke="var(--color-total)" strokeWidth={1.5} fill="url(#fillTotal)" baseValue={axis?.domain[0]} isAnimationActive={false} />
             {drag ? <ReferenceArea x1={drag.a} x2={drag.b} fill="var(--color-total)" fillOpacity={0.15} strokeOpacity={0} /> : null}
           </AreaChart>
         </ChartContainer>
@@ -290,11 +301,14 @@ function CirculationChart({ guildId, points }: { guildId: string; points: [numbe
             ? `${new Date(zoom.from * 1000).toLocaleString()} – ${new Date(zoom.to * 1000).toLocaleString()} · double-click to go back`
             : ZOOM_HINT}
         </span>
-        {zoom ? (
-          <Button variant="ghost" size="xs" onClick={() => setZoom(null)}>
-            ← Back
-          </Button>
-        ) : null}
+        <span className="flex items-center gap-1.5">
+          {zoom ? (
+            <Button variant="ghost" size="xs" onClick={() => setZoom(null)}>
+              ← Back
+            </Button>
+          ) : null}
+          <LogToggle log={log} />
+        </span>
       </div>
     </div>
   )
@@ -360,10 +374,14 @@ function Row({ color, label, value }: { color?: string; label: string; value: st
   )
 }
 
-function GamesTable({ games }: { games: Overview["games"] }) {
+function GamesTable({ games, log }: { games: Overview["games"]; log: boolean }) {
   const cols = useColumnWidths("overview-games", [170, 80, 80, 260, 90, 130])
   const played = games.filter((g) => g.wagered > 0)
   const max = Math.max(1, ...played.map((g) => g.wagered))
+  // on a log scale bars start one decade below the smallest game, so even that one gets a visible bar
+  const lo = Math.floor(Math.log10(Math.min(...played.map((g) => g.wagered), max))) - 1
+  const width = (w: number) =>
+    log ? ((Math.log10(w) - lo) / (Math.log10(max) - lo)) * 100 : (w / max) * 100
   if (!played.length) return <p className="text-muted-foreground px-6 text-sm">No games in this period.</p>
   return (
     <Table ref={cols.tableRef} style={cols.tableStyle} className="[&_td]:overflow-hidden [&_td]:text-ellipsis [&_th]:overflow-hidden">
@@ -394,7 +412,7 @@ function GamesTable({ games }: { games: Overview["games"] }) {
               <TableCell>
                 <div className="flex items-center gap-2">
                   <div className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
-                    <div className="h-full rounded-full" style={{ width: `${(g.wagered / max) * 100}%`, background: gameColor(g.game) }} />
+                    <div className="h-full rounded-full" style={{ width: `${width(g.wagered)}%`, background: gameColor(g.game) }} />
                   </div>
                   <span className="tabular w-14 text-right text-xs">{compact(g.wagered)}</span>
                 </div>

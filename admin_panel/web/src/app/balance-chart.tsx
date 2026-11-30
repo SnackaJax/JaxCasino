@@ -5,6 +5,7 @@ import { Area, AreaChart, CartesianGrid, ReferenceArea, XAxis, YAxis } from "rec
 import { api, type BalanceWindow } from "@/app/api"
 import { useDragZoom, ZOOM_HINT } from "@/app/drag-zoom"
 import { compact, credits } from "@/app/format"
+import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -62,10 +63,10 @@ export function BalanceChart({ guildId, playerId }: { guildId: string; playerId:
     placeholderData: keepPreviousData,
   })
 
-  const data = React.useMemo(
-    () => (history.data?.points ?? []).map(([ts, balance]) => ({ ts: ts * 1000, balance })),
-    [history.data]
-  )
+  const points = history.data?.points ?? []
+  const log = useLogScale("player-balance", points.map(([, balance]) => balance))
+  const axis = log.on ? logAxis(points.map(([, balance]) => balance), 4) : null
+  const data = points.map(([ts, balance]) => ({ ts: ts * 1000, balance, y: axis ? axis.y(balance) : balance }))
   const span = history.data ? history.data.to - (history.data.from || (data[0]?.ts ?? 0) / 1000) : DAY
 
   const pick = (v: string) => {
@@ -87,6 +88,7 @@ export function BalanceChart({ guildId, playerId }: { guildId: string; playerId:
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-muted-foreground text-xs">Balance over time</h3>
         <div className="flex items-center gap-1.5">
+          <LogToggle log={log} />
           {zoom ? (
             <Button variant="ghost" size="xs" onClick={() => setZoom(null)} title="Back to the picked range (or double-click the chart)">
               ← Back
@@ -134,7 +136,11 @@ export function BalanceChart({ guildId, playerId }: { guildId: string; playerId:
                 fontSize={10}
                 minTickGap={40}
               />
-              <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={Y_AXIS} fontSize={10} />
+              {axis ? (
+                <YAxis type="number" domain={axis.domain} ticks={axis.ticks} tickFormatter={axis.tick} allowDataOverflow tickLine={false} axisLine={false} width={Y_AXIS} fontSize={10} />
+              ) : (
+                <YAxis tickFormatter={(v) => compact(v)} tickLine={false} axisLine={false} width={Y_AXIS} fontSize={10} />
+              )}
               <ChartTooltip
                 content={({ payload }) => {
                   const p = payload?.[0]?.payload as { ts: number; balance: number } | undefined
@@ -148,8 +154,9 @@ export function BalanceChart({ guildId, playerId }: { guildId: string; playerId:
                 }}
               />
               <Area
-                dataKey="balance"
+                dataKey="y"
                 type="stepAfter"
+                baseValue={axis?.domain[0]}
                 stroke="var(--color-balance)"
                 strokeWidth={1.5}
                 fill="url(#fillBalance)"

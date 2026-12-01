@@ -52,6 +52,7 @@ from activity import engine
 from activity.banger import BangerHub
 from activity.blackjack import BlackjackHub
 from activity.heist import HeistHub
+from activity.pagemeta import PageCache
 from activity.poker import PokerHub
 from activity.reef import ReefHub
 from activity.voice import DealerVoice
@@ -555,6 +556,7 @@ class ActivityServer:
         self.poker = PokerHub(self)
         self.blackjack = BlackjackHub(self)
         self.voice = DealerVoice(config.DEALER_VOICE_MODEL, config.DEALER_VOICE_NAME)
+        self.pages = PageCache(STATIC, config.WEB_LOGIN_URL)   # pages with their link-preview tags
         self.reef = ReefHub(self)
         self.heist = HeistHub(self)
         self.start_with: dict[int, tuple[str, float]] = {}   # user id -> (game page, expiry): see want_game
@@ -569,6 +571,7 @@ class ActivityServer:
         app = web.Application(client_max_size=64 * 1024, middlewares=[self.no_cache])
         app.add_routes([
             web.get("/", self.lobby),
+            web.get("/favicon.ico", self.favicon),
             web.get("/spinfrenzy", self.index),
             web.get("/bangerbash", self.banger_page),
             web.get("/ws/banger", self.banger.websocket),
@@ -632,30 +635,37 @@ class ActivityServer:
         return resp
 
     # ------------------------------------------------------------------ http
+    def html_page(self, name: str, path: str) -> web.Response:
+        """A page of the casino, with the tags for link previews (activity/pagemeta.py)."""
+        return web.Response(text=self.pages.get(name, path), content_type="text/html")
+
+    async def favicon(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(STATIC / "favicon.ico", headers={"Cache-Control": "public, max-age=86400"})
+
     async def lobby(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "lobby.html")
+        return self.html_page("lobby.html", "/")
 
     async def index(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "index.html")
+        return self.html_page("index.html", "/spinfrenzy")
 
     async def banger_page(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "banger.html")
+        return self.html_page("banger.html", "/bangerbash")
 
     async def reef_page(self, request: web.Request) -> web.StreamResponse:
         if not config.REEF_RUSH_ENABLED:
             raise web.HTTPNotFound()
-        return web.FileResponse(STATIC / "reef.html")
+        return self.html_page("reef.html", "/reefrush")
 
     async def heist_page(self, request: web.Request) -> web.StreamResponse:
         if not config.RACCOON_HEIST_ENABLED:
             raise web.HTTPNotFound()
-        return web.FileResponse(STATIC / "heist.html")
+        return self.html_page("heist.html", "/raccoonheist")
 
     async def poker_page(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "poker.html")
+        return self.html_page("poker.html", "/poker")
 
     async def blackjack_page(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC / "blackjack.html")
+        return self.html_page("blackjack.html", "/blackjack")
 
     async def api_config(self, request: web.Request) -> web.Response:
         s = self.settings

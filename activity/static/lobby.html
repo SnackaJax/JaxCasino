@@ -213,6 +213,7 @@
     const phone = matchMedia('(pointer: coarse)').matches;
     let skipPop = false;   // our own history.back() after the game's menu button
     const gameOpen = () => !frame.classList.contains('hidden');
+    const SITE_TITLE = document.title;
     if (!inDiscord) {
       history.replaceState({ jc: 'root' }, '');
       if (!phone) history.pushState({ jc: 'menu' }, '');
@@ -240,12 +241,16 @@
     function openGame(path) {
       if (!inDiscord && !gameOpen()) history.pushState({ jc: 'game' }, '');
       frameGo(path + location.search);
+      // the tab says which game is open: "Blackjack · JaxCasino"
+      const name = document.querySelector(`.card[data-go="${path}"] .name`);
+      document.title = name ? `${name.textContent} · ${SITE_TITLE}` : SITE_TITLE;
       frame.classList.remove('hidden');
       wrap.classList.add('hidden');
       frame.focus();
     }
     function showMenu() {
       frameGo(null);   // closes the game's connection
+      document.title = SITE_TITLE;
       frame.classList.add('hidden');
       wrap.classList.remove('hidden');
       // left with the game's own menu button: take its history entry away again

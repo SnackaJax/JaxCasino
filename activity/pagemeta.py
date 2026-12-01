@@ -11,8 +11,7 @@ import re
 from pathlib import Path
 
 SITE_NAME = "JaxCasino"
-DESCRIPTION = ("A play-money casino for Discord servers: slots, poker and live blackjack. "
-               "Log in with Discord to play.")
+DESCRIPTION = "Place your bets. Slots, poker and live blackjack for your Discord server."
 PREVIEW = "/static/preview.png"   # 1200 x 630
 TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 

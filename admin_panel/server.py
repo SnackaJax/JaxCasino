@@ -553,6 +553,25 @@ class AdminPanel:
         log.info("Admin panel: %s %s the stats in %s", uid, "left out of" if body["excluded"] else "counted in", gid)
         return json_response({"ok": True, "excluded": body["excluded"]})
 
+    async def reset_player_stats(self, request: web.Request) -> web.Response:
+        """Starts a player's own stats over (like /resetstats); their balance stays. {guild, confirm: "RESET <user id>"},
+        so a stray request can't wipe anyone's stats: the page asks twice before it sends that."""
+        uid = self.user_arg(request)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="bad JSON")
+        gid = str(body.get("guild", "")) if isinstance(body, dict) else ""
+        if not gid.isdigit():
+            raise web.HTTPBadRequest(text="guild is missing")
+        if body.get("confirm") != f"RESET {uid}":
+            raise web.HTTPBadRequest(text="the reset wasn't confirmed")
+        if not await queries.player_exists(self.db, int(gid), uid):
+            raise web.HTTPNotFound(text="no such player")
+        ts = await self.db.reset_stats(int(gid), uid)
+        log.warning("Admin panel: reset the stats of %s in %s", uid, gid)
+        return json_response({"ok": True, "stats_reset": ts})
+
     async def leaderboard_visibility(self, request: web.Request) -> web.Response:
         """Hides a player from the leaderboard or shows them again. {guild, hidden}"""
         uid = self.user_arg(request)
@@ -743,6 +762,7 @@ class AdminPanel:
         r.add_post("/api/players/{user_id}/crux/remove", self.remove_crux)
         r.add_post("/api/players/{user_id}/leaderboard", self.leaderboard_visibility)
         r.add_post("/api/players/{user_id}/stats", self.stats_counting)
+        r.add_post("/api/players/{user_id}/stats/reset", self.reset_player_stats)
         r.add_get("/api/edits", self.edits)
         r.add_get("/api/activity", self.activity)
         r.add_get("/api/settings", self.settings)

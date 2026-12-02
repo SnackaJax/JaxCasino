@@ -14,7 +14,7 @@ from cogs.serverstats import game_name
 from utils.balance_image import BalanceInfo, render_balance, signed
 from utils.economy import fmt
 from utils.stats_image import short
-from utils.views import OwnedView
+from utils.views import ConfirmView, OwnedView
 from utils.bignum import credits_text
 
 log = logging.getLogger("jaxcasino.playerstats")
@@ -181,6 +181,9 @@ class PlayerStats(commands.Cog):
         seconds = PERIODS[period][2]
         now = time.time()
         since = now - seconds if seconds else 0
+        reset_at = await db.stats_reset_at(guild.id, member.id)
+        if reset_at and reset_at > since:   # after /resetstats everything counts from the reset on
+            since = reset_at
         user = await db.get_user(guild.id, member.id)
         before, rows = await db.balance_history(guild.id, member.id, since)
         points = build_series(before, rows, since, now, user["balance"])
@@ -194,7 +197,7 @@ class PlayerStats(commands.Cog):
         played = user["games_played"]
         winrate = f"{user['wins'] / played * 100:.1f}%" if played else "—"
         net = user["total_won"] - user["total_wagered"]
-        lines.append(f"🎮 **All-time:** {credits_text(played)} games · {winrate} won · {fmt(user['total_wagered'])} wagered · "
+        lines.append(f"🎮 **{'Since stats reset' if reset_at else 'All-time'}:** {credits_text(played)} games · {winrate} won · {fmt(user['total_wagered'])} wagered · "
                      f"net {'+' if net >= 0 else '-'}{fmt(abs(net))} · best win {fmt(user['biggest_win'])}")
         streaks = await db.best_streaks(guild.id, member.id)
         if streaks:
@@ -202,6 +205,8 @@ class PlayerStats(commands.Cog):
             others = " · ".join(f"{game_name(k)} {v}" for k, v in sorted(streaks.items()) if k != g)
             lines.append(f"🔥 **Best winstreak:** {n} in a row at {game_name(g)}" + (f" ({others})" if others else ""))
         label = PERIODS[period][0]
+        if reset_at:
+            lines.append(f"♻️ Stats reset <t:{int(reset_at)}:R>")
         embed = discord.Embed(title=f"📈 {member.display_name} — {label.lower() if period != 'all' else 'all time'}",
                               description="\n".join(lines), color=discord.Color.blurple())
         filename = f"stats_{period}.png"  # a new name per period, so Discord never shows a cached image
@@ -226,6 +231,46 @@ class PlayerStats(commands.Cog):
         view = PlayerStatsView(self, interaction.user.id, member, key)
         extra = {"file": file} if file else {}
         view.message = await interaction.followup.send(embed=embed, view=view, wait=True, **extra)
+
+    @app_commands.command(name="resetstats", description="Start your stats over from zero (your balance stays).")
+    async def resetstats(self, interaction: discord.Interaction):
+        """Two confirmations, both only visible to the player, before their stats are wiped."""
+        guild, member = interaction.guild, interaction.user
+        first = ConfirmView(member.id, timeout=60)
+        first.confirm.label = "Yes, reset my stats"
+        await interaction.response.send_message(
+            embed=discord.Embed(
+                title="♻️ Reset your stats?",
+                description="This sets your games, wins, wagered, net, biggest win and best winstreaks back to **0**, "
+                            "and `/stats` starts over from now.\n\n"
+                            "Your **balance stays the same**.",
+                color=discord.Color.orange()),
+            view=first, ephemeral=True)
+        if await first.wait() or not first.value:
+            await interaction.edit_original_response(content="Nothing was reset.", embed=None, view=None)
+            return
+
+        second = ConfirmView(member.id, timeout=60)
+        second.confirm.label = "Reset permanently"
+        second.confirm.emoji = "⚠️"
+        second.cancel.label = "Keep my stats"
+        await interaction.edit_original_response(
+            embed=discord.Embed(
+                title="⚠️ Are you really sure?",
+                description="This is your last chance: your stats **can't be brought back** after this.",
+                color=discord.Color.red()),
+            view=second)
+        if await second.wait() or not second.value:
+            await interaction.edit_original_response(content="Nothing was reset.", embed=None, view=None)
+            return
+
+        await self.bot.db.reset_stats(guild.id, member.id)
+        log.info("%s (%s) reset their stats in %s", member, member.id, guild.id)
+        await interaction.edit_original_response(
+            content=None, view=None,
+            embed=discord.Embed(title="♻️ Stats reset",
+                                description="Your stats start over from now. Your balance didn't change.",
+                                color=discord.Color.green()))
 
 
 async def setup(bot):

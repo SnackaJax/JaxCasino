@@ -10,7 +10,7 @@ import time
 
 import config
 from admin_panel.queries import PERIODS, _all, _one
-from database import Database
+from database import Database, after_stats_reset
 
 PLAYED = "guild_id=? AND ts>=? AND wagered>0"
 # bet size groups for the bet sizes chart: [low, high) in credits
@@ -313,18 +313,19 @@ async def games(db: Database, guild_id: int, period: str) -> dict:
 # ------------------------------------------------------------------ player extras
 async def player_extras(db: Database, guild_id: int, user_id: int) -> dict:
     args = (guild_id, user_id)
-    heat = await _all(db, """SELECT (CAST(strftime('%w', ts, 'unixepoch', 'localtime') AS INTEGER) + 6) % 7 AS dow,
+    heat = await _all(db, f"""SELECT (CAST(strftime('%w', ts, 'unixepoch', 'localtime') AS INTEGER) + 6) % 7 AS dow,
                                     CAST(strftime('%H', ts, 'unixepoch', 'localtime') AS INTEGER) AS hour,
                                     COUNT(*) AS games, SUM(wagered) AS wagered
-                             FROM game_log WHERE guild_id=? AND user_id=? AND wagered>0
+                             FROM game_log WHERE guild_id=? AND user_id=? AND wagered>0 AND {after_stats_reset("game_log")}
                              GROUP BY dow, hour""", args)
     # net result per day, the last 30 days
     today = datetime.date.today()
     first = today - datetime.timedelta(days=29)
     rows = {r["day"]: r for r in await _all(
-        db, """SELECT date(ts, 'unixepoch', 'localtime') AS day, COUNT(*) AS games, SUM(wagered) AS wagered,
+        db, f"""SELECT date(ts, 'unixepoch', 'localtime') AS day, COUNT(*) AS games, SUM(wagered) AS wagered,
                       big_sub(SUM(payout), SUM(wagered)) AS net
-               FROM game_log WHERE guild_id=? AND user_id=? AND ts>=? GROUP BY day""",
+               FROM game_log WHERE guild_id=? AND user_id=? AND ts>=? AND {after_stats_reset("game_log")}
+               GROUP BY day""",
         (*args, time.mktime(first.timetuple())))}
     daily = []
     for i in range(30):
@@ -332,8 +333,9 @@ async def player_extras(db: Database, guild_id: int, user_id: int) -> dict:
         r = rows.get(d, {})
         daily.append({"day": d, "games": r.get("games", 0), "wagered": r.get("wagered", 0), "net": r.get("net", 0)})
     # where their bets go, and their payback next to everyone's in the same games
-    mine = await _all(db, """SELECT game, COUNT(*) AS plays, SUM(wagered) AS wagered, SUM(payout) AS paid
-                             FROM game_log WHERE guild_id=? AND user_id=? AND wagered>0 GROUP BY game
+    mine = await _all(db, f"""SELECT game, COUNT(*) AS plays, SUM(wagered) AS wagered, SUM(payout) AS paid
+                             FROM game_log WHERE guild_id=? AND user_id=? AND wagered>0
+                             AND {after_stats_reset("game_log")} GROUP BY game
                              ORDER BY big_key(SUM(wagered)) DESC""", args)
     everyone = {r["game"]: r for r in await _all(
         db, """SELECT game, SUM(wagered) AS wagered, SUM(payout) AS paid FROM game_log

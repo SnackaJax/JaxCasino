@@ -22,6 +22,14 @@ LEADERBOARD_HIDDEN = "leaderboard_hidden"
 NOT_HIDDEN = ("user_id NOT IN (SELECT CAST(j.value AS INTEGER) FROM settings s, json_each(s.value) j "
               f"WHERE s.guild_id=? AND s.key='{LEADERBOARD_HIDDEN}')")
 
+# A player's own stats (/stats, the admin panel's player page) count only what happened after their last stats reset
+# (/resetstats or the admin panel; stats_resets table). SQL filter for a query on `table` (which has guild_id, user_id
+# and ts columns). The rows themselves are kept, so the server's stats don't change.
+def after_stats_reset(table: str) -> str:
+    return (f"{table}.ts >= COALESCE((SELECT r.ts FROM stats_resets r WHERE r.guild_id={table}.guild_id "
+            f"AND r.user_id={table}.user_id), 0)")
+
+
 # Players an admin left out of the stats: a per-server setting, a JSON list of user ids (as strings). Their games and
 # credits don't count in /serverstats or the admin panel's overview, insights and games pages (their own /stats, their
 # player page and the panel's player list and activity still show them). The stats read these counted_<table> views
@@ -186,6 +194,14 @@ CREATE TABLE IF NOT EXISTS web_logins (
     expires    REAL    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS web_logins_user ON web_logins (user_id);
+-- When a player last reset their own stats (/resetstats, or the admin panel). Their games stay in game_log (the
+-- server's stats keep counting them); their own stats count only from `ts` on. See after_stats_reset().
+CREATE TABLE IF NOT EXISTS stats_resets (
+    guild_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    ts       REAL    NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+);
 """
 
 
@@ -703,6 +719,34 @@ class Database:
             users.discard(int(user_id))
         await self.set_setting(guild_id, STATS_EXCLUDED, sorted(str(u) for u in users))
 
+    async def stats_reset_at(self, guild_id: int, user_id: int) -> float | None:
+        """When the player last reset their stats, or None if they never did."""
+        cur = await self.conn.execute("SELECT ts FROM stats_resets WHERE guild_id=? AND user_id=?",
+                                      (guild_id, user_id))
+        row = await cur.fetchone()
+        return row["ts"] if row else None
+
+    async def reset_stats(self, guild_id: int, user_id: int) -> float:
+        """Starts a player's own stats over: games, wins, losses, wagered, won and biggest win go to 0, their best
+        winstreaks are removed, and /stats and the admin panel's player page count only what happens from now on.
+        Their balance, payments, the game history (game_log, which the server's stats use) and balance_log are
+        untouched. Returns the time of the reset."""
+        now = time.time()
+        async with self.lock:
+            try:
+                await self.conn.execute(
+                    """UPDATE users SET games_played=0, wins=0, losses=0, total_wagered=0, total_won=0, biggest_win=0
+                       WHERE guild_id=? AND user_id=?""", (guild_id, user_id))
+                await self.conn.execute("DELETE FROM streaks WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+                await self.conn.execute(
+                    """INSERT INTO stats_resets (guild_id, user_id, ts) VALUES (?, ?, ?)
+                       ON CONFLICT (guild_id, user_id) DO UPDATE SET ts=excluded.ts""", (guild_id, user_id, now))
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
+        return now
+
     # ------------------------------------------------------------------- shop
     async def spend(self, guild_id: int, user_id: int, amount: int, kind: str = "shop") -> bool:
         """Atomically removes `amount` for a purchase if the user can afford it, and logs it."""
@@ -1067,7 +1111,9 @@ class Database:
         return out
 
     async def player_stats(self, guild_id: int, user_id: int, since: float = 0) -> dict:
-        """One player's games and other credit movements since `since` (0 = all time)."""
+        """One player's games and other credit movements since `since` (0 = all time), but never from before their
+        last stats reset."""
+        since = max(since, await self.stats_reset_at(guild_id, user_id) or 0)
         args = (guild_id, user_id, since)
         cur = await self.conn.execute(
             """SELECT COALESCE(SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END),0) AS games,

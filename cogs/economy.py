@@ -10,7 +10,7 @@ from utils.bignum import credits_text
 
 HELP_TEXT = {
     "💰 Economy": (
-        "`/balance` · `/claim` · `/pay` · `/leaderboard` · `/stats` · `/serverstats`\n"
+        "`/balance` · `/claim` · `/pay` · `/leaderboard` · `/stats` · `/resetstats` · `/serverstats`\n"
         "`/shop` · `/buy` — spend credits on a chicken, voice disconnects, mutes, deafens, timeouts, nicknames "
         "or a secret random kick\n"
         f"Broke? Press the restart button for {credits_text(config.RESTART_AMOUNT)} credits (or use `/restart`)."

@@ -6,7 +6,7 @@ import datetime
 import time
 
 import config
-from database import Database
+from database import Database, after_stats_reset
 
 PERIODS = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": 0}
 # days shown in the per-day chart for each period
@@ -55,9 +55,10 @@ async def players(db: Database, guild_id: int) -> list[dict]:
     """Every player in the server with their balance, totals, time played, last activity and credits bet per game."""
     users = await _all(db, """SELECT user_id, balance, games_played, wins, losses, total_wagered, total_won,
                                      biggest_win, last_daily FROM users WHERE guild_id=?""", (guild_id,))
-    games = await _all(db, """SELECT user_id, game, SUM(wagered) AS wagered, big_sub(SUM(payout), SUM(wagered)) AS net,
+    games = await _all(db, f"""SELECT user_id, game, SUM(wagered) AS wagered, big_sub(SUM(payout), SUM(wagered)) AS net,
                                      SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays, MAX(ts) AS last
-                              FROM game_log WHERE guild_id=? GROUP BY user_id, game""", (guild_id,))
+                              FROM game_log WHERE guild_id=? AND {after_stats_reset("game_log")}
+                              GROUP BY user_id, game""", (guild_id,))
     seen = await _all(db, """SELECT user_id, MAX(ts) AS last FROM balance_log
                              WHERE guild_id=? AND source IS NULL GROUP BY user_id""", (guild_id,))
     in_play = await _all(db, "SELECT user_id, SUM(amount) AS a FROM escrow WHERE guild_id=? GROUP BY user_id",
@@ -67,13 +68,16 @@ async def players(db: Database, guild_id: int) -> list[dict]:
     played = await _all(db, f"""SELECT user_id, SUM({step}) AS secs,
                                        SUM(CASE WHEN ts >= ? THEN {step} ELSE 0 END) AS week
                                 FROM (SELECT user_id, ts, LAG(ts) OVER (PARTITION BY user_id ORDER BY ts) AS prev
-                                      FROM game_log WHERE guild_id=? AND wagered>0 AND game != 'lottery')
+                                      FROM game_log WHERE guild_id=? AND wagered>0 AND game != 'lottery'
+                                      AND {after_stats_reset("game_log")})
                                 GROUP BY user_id""", (week_start, guild_id))
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
     reset = await last_economy_reset(db, guild_id)
     since_reset = {r["user_id"]: r["w"] for r in await _all(
         db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? AND ts>=? GROUP BY user_id",
         (guild_id, reset))} if reset else None
+    stats_resets = {r["user_id"]: r["ts"] for r in await _all(
+        db, "SELECT user_id, ts FROM stats_resets WHERE guild_id=?", (guild_id,))}
     cruxes = await db.cruxes(guild_id)
     hidden = await db.leaderboard_hidden(guild_id)
     excluded = await db.stats_excluded(guild_id)
@@ -102,6 +106,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
             "crux_started": cruxes[uid][0] if uid in cruxes else None,
             "leaderboard_hidden": uid in hidden,
             "stats_excluded": uid in excluded,
+            "stats_reset": stats_resets.get(uid),
             "mix": mix.get(uid, {}),
         })
     return out

@@ -5,6 +5,7 @@ import { PencilSimpleIcon } from "@phosphor-icons/react"
 import { api, ApiError, type Player, type PlayerDetail } from "@/app/api"
 import { BalanceChart } from "@/app/balance-chart"
 import { PlayerDaily, PlayerHeatmap, PlayerHistory, PlayerMix, usePlayerInsights } from "@/app/player-insights"
+import { ResetStats } from "@/app/reset-stats"
 import { ago, compact, credits, duration, moneyName, pct, signed } from "@/app/format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -63,6 +64,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
       <CruxBanner guildId={guildId} player={player} />
       <LeaderboardSwitch guildId={guildId} player={player} />
       <StatsSwitch guildId={guildId} player={player} />
+      <ResetStats guildId={guildId} player={player} />
 
       <div className="flex flex-wrap gap-1.5">
         {player.username ? <Badge variant="outline">@{player.username}</Badge> : null}
@@ -72,6 +74,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
         {!player.in_server ? <Badge variant="destructive">Left the server</Badge> : null}
         {player.leaderboard_hidden ? <Badge variant="outline">Hidden from leaderboard</Badge> : null}
         {player.stats_excluded ? <Badge variant="outline">Not counted in stats</Badge> : null}
+        {player.stats_reset ? <Badge variant="outline">Stats reset {ago(player.stats_reset)}</Badge> : null}
         <Badge variant="secondary">Active {ago(player.last_active)}</Badge>
       </div>
 

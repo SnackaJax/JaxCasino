@@ -134,6 +134,8 @@ export type Player = Person & {
   leaderboard_hidden: boolean
   /** an admin left them out of the server's stats (/serverstats, the overview, insights and games pages) */
   stats_excluded: boolean
+  /** when their own stats were last reset (/resetstats or this panel); their stats count from then on */
+  stats_reset: number | null
   mix: Record<string, number>
 }
 

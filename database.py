@@ -516,7 +516,7 @@ class Database:
 
     async def reset_economy(self, guild_id: int, note: str = "Economy reset") -> dict:
         """The admin panel's economy reset: every player in the server gets exactly the starting balance, in one
-        transaction. Each changed balance is logged like a panel edit (money_log kind 'admin', admin_log action 'set'
+        transaction, and its time is kept in the 'economy_reset' setting. Each changed balance is logged like a panel edit (money_log kind 'admin', admin_log action 'set'
         with `note`); balance_log fills itself through its trigger. Refused while credits are in escrow, because the
         game holding them would pay out on top of the reset balance when it ends: returns {"in_play": rows} then.
         Otherwise returns {"players", "changed", "starting_balance", "before", "after"} (before/after: credits held)."""
@@ -540,6 +540,9 @@ class Database:
                     """INSERT INTO admin_log (guild_id, user_id, action, amount, before, after, note, ts)
                        VALUES (?, ?, 'set', ?, ?, ?, ?, ?)""",
                     [(guild_id, r["user_id"], start, r["balance"], start, note, now) for r in changed])
+                # when it happened, also when no balance changed (the panel's "wagered since reset" starts here)
+                await self.conn.execute("INSERT OR REPLACE INTO settings (guild_id, key, value) VALUES (?, ?, ?)",
+                                        (guild_id, "economy_reset", json.dumps(now)))
                 await self.conn.commit()
             except Exception:
                 await self.conn.rollback()

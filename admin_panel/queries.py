@@ -41,6 +41,16 @@ PLAY_BREAK = 300
 PLAY_ROUND = 30
 
 
+async def last_economy_reset(db: Database, guild_id: int) -> float | None:
+    """When this server's economy was last reset: the 'economy_reset' setting, or for resets from before that was
+    kept, the newest balance set the reset logged in admin_log. None if it never was."""
+    kept = await db.get_setting(guild_id, "economy_reset")
+    logged = (await _one(db, """SELECT MAX(ts) AS ts FROM admin_log
+                                WHERE guild_id=? AND action='set' AND note='Economy reset'""", (guild_id,))).get("ts")
+    times = [t for t in (kept, logged) if t]
+    return max(times) if times else None
+
+
 async def players(db: Database, guild_id: int) -> list[dict]:
     """Every player in the server with their balance, totals, time played, last activity and credits bet per game."""
     users = await _all(db, """SELECT user_id, balance, games_played, wins, losses, total_wagered, total_won,
@@ -60,6 +70,10 @@ async def players(db: Database, guild_id: int) -> list[dict]:
                                       FROM game_log WHERE guild_id=? AND wagered>0 AND game != 'lottery')
                                 GROUP BY user_id""", (week_start, guild_id))
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
+    reset = await last_economy_reset(db, guild_id)
+    since_reset = {r["user_id"]: r["w"] for r in await _all(
+        db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? AND ts>=? GROUP BY user_id",
+        (guild_id, reset))} if reset else None
     cruxes = await db.cruxes(guild_id)
     hidden = await db.leaderboard_hidden(guild_id)
     excluded = await db.stats_excluded(guild_id)
@@ -80,6 +94,8 @@ async def players(db: Database, guild_id: int) -> list[dict]:
             "id": str(uid), "balance": u["balance"], "in_play": escrow.get(uid, 0),
             "games": u["games_played"], "wins": u["wins"], "losses": u["losses"],
             "wagered": u["total_wagered"], "won": u["total_won"], "biggest_win": u["biggest_win"],
+            "wagered_since_reset": u["total_wagered"] if since_reset is None else since_reset.get(uid, 0),
+            "economy_reset": reset,
             "net": net.get(uid, 0), "last_active": last.get(uid) or (u["last_daily"] or None),
             "played": round(play_time.get(uid, (0, 0))[0]), "played_week": round(play_time.get(uid, (0, 0))[1]),
             "crux_until": cruxes[uid][1] if uid in cruxes else None,

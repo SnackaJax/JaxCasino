@@ -58,6 +58,7 @@ type PlayerRow = {
   games: number
   winrate: number
   wagered: number
+  wagered_since_reset: number
   net: number
   biggest_win: number
   played: number
@@ -120,7 +121,7 @@ const tableSchema = createTableSchema({
     .size(150),
   wagered: col
     .number()
-    .label("Wagered")
+    .label("Total Wagered")
     .description("all time")
     .display("custom", {
       cell: (v: unknown) => (
@@ -131,7 +132,25 @@ const tableSchema = createTableSchema({
     })
     .filterable("slider", { min: 0, max: 1000 })
     .sortable()
-    .size(100),
+    .size(120),
+  wagered_since_reset: col
+    .number()
+    .label("Since Reset")
+    .description("wagered since the last economy reset")
+    .display("custom", {
+      cell: (v: unknown, row: unknown) => {
+        const reset = (row as PlayerRow).player.economy_reset
+        const since = reset ? `since the economy reset of ${new Date(reset * 1000).toLocaleString()}` : "(no economy reset yet)"
+        return (
+          <span className="tabular" title={`${credits(v as number)} wagered ${since}`}>
+            {compact(v as number)}
+          </span>
+        )
+      },
+    })
+    .filterable("slider", { min: 0, max: 1000 })
+    .sortable()
+    .size(110),
   share: col
     .number()
     .label("Share")
@@ -251,6 +270,7 @@ function toRows(players: Player[]): PlayerRow[] {
     games: p.games,
     winrate: p.games ? (p.wins / p.games) * 100 : 0,
     wagered: p.wagered,
+    wagered_since_reset: p.wagered_since_reset,
     played: p.played,
     crux: p.crux_until ?? 0,
     net: p.net,

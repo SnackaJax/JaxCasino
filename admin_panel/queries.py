@@ -65,11 +65,11 @@ async def players(db: Database, guild_id: int) -> list[dict]:
                          (guild_id,))
     week_start = time.time() - 7 * 86400
     step = f"CASE WHEN prev IS NULL OR ts - prev > {PLAY_BREAK} THEN {PLAY_ROUND} ELSE ts - prev END"
+    # Time played always counts every game: a stats reset (/resetstats, the panel) doesn't reset it.
     played = await _all(db, f"""SELECT user_id, SUM({step}) AS secs,
                                        SUM(CASE WHEN ts >= ? THEN {step} ELSE 0 END) AS week
                                 FROM (SELECT user_id, ts, LAG(ts) OVER (PARTITION BY user_id ORDER BY ts) AS prev
-                                      FROM game_log WHERE guild_id=? AND wagered>0 AND game != 'lottery'
-                                      AND {after_stats_reset("game_log")})
+                                      FROM game_log WHERE guild_id=? AND wagered>0 AND game != 'lottery')
                                 GROUP BY user_id""", (week_start, guild_id))
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
     reset = await last_economy_reset(db, guild_id)

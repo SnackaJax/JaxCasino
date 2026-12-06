@@ -729,8 +729,8 @@ class Database:
     async def reset_stats(self, guild_id: int, user_id: int) -> float:
         """Starts a player's own stats over: games, wins, losses, wagered, won and biggest win go to 0, their best
         winstreaks are removed, and /stats and the admin panel's player page count only what happens from now on.
-        Their balance, payments, the game history (game_log, which the server's stats use) and balance_log are
-        untouched. Returns the time of the reset."""
+        Their balance, time played, payments, the game history (game_log, which the server's stats use) and
+        balance_log are untouched. Returns the time of the reset."""
         now = time.time()
         async with self.lock:
             try:

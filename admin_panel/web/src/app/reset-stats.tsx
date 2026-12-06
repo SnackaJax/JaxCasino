@@ -23,7 +23,7 @@ const WORD = "RESET"
 
 /**
  * Starts a player's own stats over (like their /resetstats): games, wins, wagered, net, best win and winstreaks go
- * to 0, and /stats and this player page count from now on. Their balance and the server's stats don't change. Asks
+ * to 0, and /stats and this player page count from now on. Their balance, time played and the server's stats don't change. Asks
  * twice; the second step needs RESET typed, and the server only accepts the request with its confirm phrase.
  */
 export function ResetStats({ guildId, player }: { guildId: string; player: Player }) {
@@ -53,7 +53,7 @@ export function ResetStats({ guildId, player }: { guildId: string; player: Playe
         <div className="font-medium">♻️ Reset stats</div>
         <div className="text-muted-foreground">
           {player.stats_reset ? `Last reset ${ago(player.stats_reset)}.` : "Start their stats over from zero."} Their
-          balance stays.
+          balance and time played stay.
         </div>
       </div>
       <Button size="sm" variant="outline" className="text-destructive shrink-0" onClick={() => setStep(1)}>
@@ -72,7 +72,8 @@ export function ResetStats({ guildId, player }: { guildId: string; player: Playe
                 <li>Games, wins, wagered, net, best win and best winstreaks go back to 0.</li>
                 <li>Their /stats and this player page count only what happens from now on.</li>
                 <li>
-                  Their <b>balance stays</b>, and the server's stats (/serverstats, overview, insights) don't change.
+                  Their <b>balance and time played stay</b>, and the server's stats (/serverstats, overview, insights)
+                  don't change.
                 </li>
               </ul>
               <DialogFooter>

@@ -447,7 +447,7 @@ class BangerHub:
         return ws
 
     async def join(self, hello: dict, ws) -> tuple[Table | None, SlotPlayer | None, str | None]:
-        session, guild_id, member, problem = await self.server.admit(hello, ws)
+        session, guild_id, member, problem = await self.server.admit(hello, ws, "banger")
         if problem:
             return None, None, problem
         # one lobby per server: the voice-call and text-channel Activities of a server share it

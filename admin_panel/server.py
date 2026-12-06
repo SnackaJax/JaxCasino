@@ -41,6 +41,9 @@ Routes
   GET  /api/activity?guild=&before=&after=   games and other credit movements, newest first
   GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_double_side": false}
   POST /api/settings                 {guild, key, value}: changes one of them; the games pick it up straight away
+  GET  /api/messages?guild=          who has a casino game open now, the games, and the latest messages sent
+  POST /api/messages                 {guild, text, game?, user?, style: info|warning|celebrate, seconds}: a message
+                                     on top of the open casino games (everyone, one game or one player)
   GET  /api/economy/reset?guild=     what an economy reset would do: players, starting balance, credits held, in play
   POST /api/economy/reset            {guild, confirm: "RESET <guild id>"}: every player to the starting balance, in
                                      one transaction, logged as admin edits; refused (409) while credits are in play
@@ -55,6 +58,7 @@ import logging
 import mimetypes
 import secrets
 import time
+from collections import deque
 from urllib.parse import urlencode
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,6 +95,10 @@ MAX_NOTE = 200
 # Game switches per server, saved in the settings table (database.get_setting). Each: (default, label for the log).
 # bj_double_side: blackjack in the Activity pays side bet wins out, then doubles them (activity/blackjack.py).
 GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets")}
+# Messages to the open casino games (the messages page): the games, as activity/server.py's GAMES calls them
+MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "poker": "Poker", "banger": "Banger Bash",
+                 "reef": "Reef Rush", "heist": "Raccoon Heist"}
+MESSAGE_MAX = 300           # characters
 LOGIN_FAILS = 5            # wrong passwords allowed per LOGIN_WINDOW before logins pause
 LOGIN_WINDOW = 60
 PASSWORD_MODES = ("on", "local", "off")   # ADMIN_PANEL_PASSWORD_LOGIN: everywhere, only at home, never
@@ -128,6 +136,9 @@ class Directory(Protocol):
     def client_id(self) -> int | None: ...                             # the bot's application id (Discord sign-in)
     async def owner_ids(self) -> set[int]: ...                         # the bot's owner and team (Discord sign-in)
     async def setting_changed(self, guild_id: int, key: str, value: Any) -> None: ...  # tells the running games
+    # optional, for the messages page (None: the casino isn't running):
+    # def online(self, guild_id: int) -> list[dict] | None                      who has a game open: {id, name, game}
+    # async def announce(self, guild_id, text, game, user_id, style, seconds) -> int | None   players reached
 
 
 
@@ -152,6 +163,7 @@ class AdminPanel:
             self.password_login = "on"
         self._epoch = 0                       # raised by "sign out everywhere": older cookies stop working
         self._signins: list[dict] = []
+        self.sent_messages: deque = deque(maxlen=100)   # the latest messages sent to the games (not saved)
         if self.state_path and self.state_path.is_file():
             try:
                 state = json.loads(self.state_path.read_text(encoding="utf-8"))
@@ -719,6 +731,60 @@ class AdminPanel:
                 log.exception("Couldn't pass %s on to the running games", key)
         return json_response({"key": key, "value": value})
 
+    # ------------------------------------------------------------ messages
+    async def messages(self, request: web.Request) -> web.Response:
+        gid = request.query.get("guild", "")
+        if not gid.isdigit():
+            raise web.HTTPBadRequest(text="guild is missing")
+        online = getattr(self.directory, "online", None)
+        players = online(int(gid)) if online is not None else None
+        for p in players or ():
+            m = self.directory.member(int(gid), int(p["id"]))
+            p["avatar"] = m.get("avatar") if m else None
+        return json_response({"available": players is not None, "online": players or [], "games": MESSAGE_GAMES,
+                              "sent": [m for m in self.sent_messages if m["guild"] == gid][::-1]})
+
+    async def send_message(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="bad JSON")
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="bad request")
+        gid = str(body.get("guild", ""))
+        if not gid.isdigit():
+            raise web.HTTPBadRequest(text="guild is missing")
+        # line breaks stay (the pages show them), other runs of white space become one space
+        text = "\n".join(" ".join(line.split()) for line in str(body.get("text") or "").splitlines()).strip()
+        if not text:
+            raise web.HTTPBadRequest(text="Type a message first.")
+        if len(text) > MESSAGE_MAX:
+            raise web.HTTPBadRequest(text=f"That's too long (at most {MESSAGE_MAX} characters).")
+        game = body.get("game") or None
+        if game is not None and game not in MESSAGE_GAMES:
+            raise web.HTTPBadRequest(text="no such game")
+        user = str(body.get("user") or "")
+        if user and not user.isdigit():
+            raise web.HTTPBadRequest(text="bad player")
+        style = body.get("style") if body.get("style") in ("info", "warning", "celebrate") else "info"
+        seconds = body.get("seconds", 8)
+        if type(seconds) is not int or not 3 <= seconds <= 60:
+            raise web.HTTPBadRequest(text="seconds must be 3-60")
+        announce = getattr(self.directory, "announce", None)
+        if announce is None:
+            raise web.HTTPServiceUnavailable(text="The casino isn't running, so there's nobody to send it to.")
+        reached = await announce(int(gid), text, game, int(user) if user else None, style, seconds)
+        if reached is None:
+            raise web.HTTPServiceUnavailable(text="The casino isn't running, so there's nobody to send it to.")
+        name = None
+        if user:
+            m = self.directory.member(int(gid), int(user))
+            name = m["name"] if m else user
+        self.sent_messages.append({"guild": gid, "at": int(time.time()), "text": text, "game": game, "user": user or None,
+                                   "user_name": name, "style": style, "seconds": seconds, "reached": reached})
+        log.info("Admin panel: message sent in %s to %s player(s)", gid, reached)
+        return json_response({"reached": reached})
+
     # ------------------------------------------------------------ page
     async def page(self, request: web.Request) -> web.StreamResponse:
         rel = request.match_info.get("tail", "")
@@ -767,6 +833,8 @@ class AdminPanel:
         r.add_get("/api/activity", self.activity)
         r.add_get("/api/settings", self.settings)
         r.add_post("/api/settings", self.change_setting)
+        r.add_get("/api/messages", self.messages)
+        r.add_post("/api/messages", self.send_message)
         r.add_get("/api/economy/reset", self.reset_preview)
         r.add_post("/api/economy/reset", self.reset_economy)
         r.add_route("*", "/api/{tail:.*}", self._api_404)

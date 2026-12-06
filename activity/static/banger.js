@@ -103,6 +103,7 @@ function resolveWaiter(kind, value) {
 
 function onMessage(m) {
   switch (m.type) {
+    case 'announce': if (window.showAnnounce) window.showAnnounce(m); break;   // from the admin panel (crux.js)
     case 'welcome':
       W = m; myId = m.you; setupInfo(); setupBuys(); fitBet(); renderBet();
       $('loading').classList.add('hidden');

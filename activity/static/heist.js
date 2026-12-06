@@ -76,6 +76,7 @@ setInterval(() => send({ type: 'ping' }), 25000);
 
 function onMessage(m) {
   switch (m.type) {
+    case 'announce': if (window.showAnnounce) window.showAnnounce(m); break;   // from the admin panel (crux.js)
     case 'welcome':
       W = m; myId = m.you; setupInfo(); setupBuys(); fitBet(); renderBet(); buildCrew(); renderLevels();
       $('meterMax').textContent = String(W.meter_size);

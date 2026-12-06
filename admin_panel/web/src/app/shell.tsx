@@ -7,6 +7,7 @@ import {
   DotsThreeOutlineIcon,
   GameControllerIcon,
   GearSixIcon,
+  MegaphoneIcon,
   PulseIcon,
   ShieldCheckIcon,
   SignOutIcon,
@@ -18,6 +19,7 @@ import { GuildIcon, GuildPicker } from "@/app/guild-picker"
 import { ActivityPage } from "@/app/pages/activity"
 import { EditsPage } from "@/app/pages/edits"
 import { GamesPage } from "@/app/pages/games"
+import { MessagesPage } from "@/app/pages/messages"
 import { OverviewPage } from "@/app/pages/overview"
 import { PlayersPage } from "@/app/pages/players"
 import { SecurityPage } from "@/app/pages/security"
@@ -33,6 +35,7 @@ const PAGES = {
   players: { label: "Players", icon: UsersThreeIcon },
   activity: { label: "Activity", icon: PulseIcon },
   edits: { label: "Balance edits", icon: ClockCounterClockwiseIcon },
+  messages: { label: "Messages", icon: MegaphoneIcon },
   settings: { label: "Game settings", icon: GearSixIcon },
   security: { label: "Security", icon: ShieldCheckIcon },
 } as const
@@ -148,6 +151,8 @@ export function Shell({ session }: { session: Session }) {
           <ActivityPage key={guild.id} guild={guild} />
         ) : page === "edits" ? (
           <EditsPage guild={guild} />
+        ) : page === "messages" ? (
+          <MessagesPage key={guild.id} guild={guild} />
         ) : page === "settings" ? (
           <SettingsPage key={guild.id} guild={guild} />
         ) : page === "security" ? (

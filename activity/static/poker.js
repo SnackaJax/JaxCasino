@@ -90,6 +90,7 @@ setInterval(() => send({ type: 'ping' }), 25000);
 function onMessage(m) {
   if (m.now) offset = m.now - Date.now();
   switch (m.type) {
+    case 'announce': if (window.showAnnounce) window.showAnnounce(m); break;   // from the admin panel (crux.js)
     case 'welcome':
       W = m; myId = m.you; setupForm(); setupInfo(); $('loading').classList.add('hidden');
       if (m.server_voice) useServerVoice(session, []);

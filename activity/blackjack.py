@@ -36,6 +36,7 @@ their seats a message is for; without it, "bet" goes to their first seat and the
   {"type": "pre", "seat": int, "hand": int, "action": "hit"|"stand"|""}   before your turn: the action that hand
        takes as soon as its turn comes ("" takes it back); used once, then that hand is yours to play again
   {"type": "chat", "id": int}                               a quick chat (an emote or a phrase from QUICK_CHATS)
+  {"type": "chat", "text": str}                             or something the player typed (at most CHAT_MAX characters)
 The server sends "welcome", "room" (the list of tables), "table" (the table you're watching, with an "event"
 describing what just happened, for the page's animations), "chat" (someone at your table said something),
 "me" (balance), "promo" (double side bets switched on or off), "notice", "error" and "fatal".
@@ -105,8 +106,8 @@ SIDE_NAMES = {"perfect": "Perfect pair", "colored": "Coloured pair", "mixed": "M
               "straight": "Straight", "flush": "Flush"}
 BET_NAMES = {"main": "main bet", "pp": "Perfect Pairs", "t3": "21+3"}
 DOUBLE_SIDE_SETTING = "bj_double_side"   # per server (settings table): side bet wins are paid out, then doubled
-# Quick chats: only these can be said at a table (no free text, so nothing to moderate). A chat is {"id": n}, an
-# index into EMOTES + PHRASES; the pages get both lists in the welcome.
+# Quick chats: a chat is {"id": n}, an index into EMOTES + PHRASES (the pages get both lists in the welcome), or
+# {"text": "..."}, typed by the player.
 EMOTES = ("👍", "😂", "😮", "😭", "🔥", "💰", "🍀", "🙏", "😎", "🤡")
 PHRASES = ("Kom maar hier met die poen! 💰", "Kassa! 💸", "Doe mij nog maar een kaartje 🃏",
            "Ik voel 'm, deze is raak! 🔥", "Kom op dealer, over die 21 heen! 🙏", "Wie niet waagt, die niet wint! 🎲",
@@ -116,6 +117,7 @@ PHRASES = ("Kom maar hier met die poen! 💰", "Kassa! 💸", "Doe mij nog maar 
            "Niet zeuren, gewoon spelen 😎", "Gezellig hier! 🍻")
 QUICK_CHATS = EMOTES + PHRASES
 CHAT_BURST, CHAT_WINDOW, CHAT_GAP = 4, 8.0, 0.8   # at most 4 chats per 8 seconds, 0.8 s apart
+CHAT_MAX = 120                                    # characters in a typed chat
 RED = set("♥♦")
 
 
@@ -1070,7 +1072,7 @@ class Room:
             await self.push_view(v.user_id)
             await self.push_room()
         elif kind == "chat":
-            await self.chat(v, msg.get("id"))
+            await self.chat(v, msg.get("id"), msg.get("text"))
         elif kind in ("sit", "leave", "stay", "bet", "clear", "rebet", "double_bet", "ready", "act", "pre"):
             t = self.tables.get(v.watching) if v.watching is not None else None
             if t is None:
@@ -1154,13 +1156,23 @@ class Room:
         if problem and not done:
             raise problem
 
-    async def chat(self, v: Viewer, chat_id) -> None:
-        """A quick chat to everyone looking at the table: over the player's seat, or (for someone watching) under
-        the dealer."""
+    async def chat(self, v: Viewer, chat_id, text=None) -> None:
+        """A chat to everyone looking at the table: over the player's seat, or (for someone watching) under the
+        dealer. Either a quick chat (chat_id) or typed text."""
         t = self.tables.get(v.watching) if v.watching is not None else None
         if t is None:
             raise Rejected("Open a table first.")
-        if not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
+        if text is not None:
+            if not isinstance(text, str):
+                raise Rejected("Invalid chat.")
+            # one line, no control or invisible formatting characters (emoji joiners stay)
+            words = ("".join(c for c in w if c.isprintable() or c in "\u200d\ufe0f") for w in text.split())
+            text = " ".join(w for w in words if w)
+            if not text:
+                raise Rejected("Type something first.")
+            if len(text) > CHAT_MAX:
+                raise Rejected(f"That's too long (at most {CHAT_MAX} characters).")
+        elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
             raise Rejected("Invalid chat.")
         now = time.monotonic()
         v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
@@ -1169,7 +1181,11 @@ class Room:
         v.chats.append(now)
         seat = t.seat_of(v.user_id)
         data = {"type": "chat", "table": t.id, "from": str(v.user_id), "name": v.name,
-                "seat": t.index_of(seat) if seat else -1, "id": chat_id}
+                "seat": t.index_of(seat) if seat else -1}
+        if text is not None:
+            data["text"] = text
+        else:
+            data["id"] = chat_id
         watchers = [uid for uid, w in self.viewers.items() if w.watching == t.id]
         await asyncio.gather(*(self.to_user(uid, data) for uid in watchers))
 
@@ -1240,7 +1256,7 @@ class BlackjackHub:
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
             hello = json.loads(first.data)
-            session, guild_id, member, problem = await self.server.admit(hello, ws)
+            session, guild_id, member, problem = await self.server.admit(hello, ws, "blackjack")
             if problem:
                 await ws.send_str(fatal_text(problem))
                 return ws

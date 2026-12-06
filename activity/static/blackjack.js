@@ -97,6 +97,7 @@ setInterval(() => send({ type: 'ping' }), 25000);
 function onMessage(m) {
   if (m.now) offset = m.now - Date.now();
   switch (m.type) {
+    case 'announce': if (window.showAnnounce) window.showAnnounce(m); break;   // from the admin panel (crux.js)
     case 'welcome':
       W = m; myId = m.you; setupForm(); setupInfo(); setupChat(); $('loading').classList.add('hidden');
       if (m.server_voice) useServerVoice(session);
@@ -376,7 +377,7 @@ function setupInfo() {
       until you switch it off), every chip goes on all your seats at once; switch it off and tap one of your seats to
       put your chips there. <b>Clear</b>, <b>Rebet</b>, <b>×2</b> and <b>Deal</b> work on all your seats; × on a
       seat leaves just that one.</li>
-      <li>💬 at the top: quick chats and emotes for everyone at the table.</li>
+      <li>💬 at the top: chat with everyone at the table. Type your own message, or pick an emote or a quick phrase.</li>
     </ul>
     <h3>Side bets</h3>
     ${room.double_side ? `<p class="pays-double"><span class="neon-word"><b>2× SIDE BETS</b></span> are on in this server:
@@ -1255,7 +1256,7 @@ onBack(() => {
 });
 // keyboard: H hit, S stand, D double, P split, Space deal
 document.addEventListener('keydown', (e) => {
-  if (e.repeat || !T || $('tableView').classList.contains('hidden')) return;
+  if (e.repeat || !T || $('tableView').classList.contains('hidden') || e.target.closest('input, textarea')) return;
   const k = e.key.toLowerCase();
   const map = { h: 'hitBtn', s: 'standBtn', d: 'doubleBtn', p: 'splitBtn', ' ': 'dealBtn' };
   // before your turn, H and S pick the action for your next hand to play
@@ -1267,10 +1268,35 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ================================================================== quick chat
-// Emotes and (Dutch) phrases from a fixed list the server sends; a chat shows as a speech bubble over the player's
-// seat, or under the dealer for someone who's only watching. The server limits how often anyone can chat.
+// Emotes and (Dutch) phrases from a fixed list the server sends, or typed text; a chat shows as a speech bubble over
+// the player's seat, or under the dealer for someone who's only watching, and in the panel's history. The server
+// limits how often anyone can chat.
 const bubbles = new Map();   // user id -> their bubble on the table now
 let chatCooling = false;
+function coolChat() {
+  chatCooling = true; $('chatPanel').classList.add('cooling'); $('chatSend').disabled = true;
+  setTimeout(() => { chatCooling = false; $('chatPanel').classList.remove('cooling'); $('chatSend').disabled = false; }, 900);
+}
+$('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('chatInput').value.trim();
+  if (!text || chatCooling) return;
+  unlock();
+  send({ type: 'chat', text });
+  $('chatInput').value = '';
+  coolChat();
+});
+function logChat(m, text) {
+  const log = $('chatLog');
+  const line = document.createElement('div');
+  if (m.from === myId) line.className = 'mine';
+  line.innerHTML = `<b>${esc(m.from === myId ? 'You' : m.name)}:</b> ${esc(text)}`;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+  log.appendChild(line);
+  while (log.children.length > 40) log.firstElementChild.remove();
+  log.classList.remove('hidden');
+  if (atEnd || m.from === myId) log.scrollTop = log.scrollHeight;
+}
 function setupChat() {
   if (!W.emotes) return;
   $('chatEmotes').innerHTML = W.emotes.map((e, i) => `<button data-id="${i}">${esc(e)}</button>`).join('');
@@ -1279,6 +1305,7 @@ function setupChat() {
 function toggleChat(open = $('chatPanel').classList.contains('hidden')) {
   $('chatPanel').classList.toggle('hidden', !open);
   $('chatBtn').setAttribute('aria-expanded', String(open));
+  if (open && matchMedia('(pointer: fine)').matches) $('chatInput').focus();   // not on phones: no keyboard popping up
 }
 $('chatBtn').addEventListener('click', () => { unlock(); sfx.click(); toggleChat(); });
 $('chatPanel').addEventListener('click', (e) => {
@@ -1287,8 +1314,7 @@ $('chatPanel').addEventListener('click', (e) => {
   unlock();
   send({ type: 'chat', id: Number(b.dataset.id) });
   toggleChat(false);
-  chatCooling = true; $('chatPanel').classList.add('cooling');
-  setTimeout(() => { chatCooling = false; $('chatPanel').classList.remove('cooling'); }, 900);
+  coolChat();
 });
 document.addEventListener('pointerdown', (e) => {
   if (!$('chatPanel').classList.contains('hidden') && !e.target.closest('#chatPanel, #chatBtn')) toggleChat(false);
@@ -1297,15 +1323,18 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleChat
 
 function showChat(m) {
   if (!T || !W || m.table !== T.id || $('tableView').classList.contains('hidden')) return;
-  const text = [...W.emotes, ...W.phrases][m.id];
+  const typed = typeof m.text === 'string';
+  const text = typed ? m.text : [...W.emotes, ...W.phrases][m.id];
   if (!text) return;
+  logChat(m, text);
   const old = bubbles.get(m.from);
   if (old) old.remove();
   const seated = m.seat >= 0 && G.seats[m.seat] && T.seats[m.seat];
   const mine = m.from === myId;
   const el = document.createElement('div');
-  el.className = `bubble${m.id < W.emotes.length ? ' emote' : ''}${mine ? ' mine' : ''}${seated ? '' : ' loose'}`;
+  el.className = `bubble${typed ? ' typed' : m.id < W.emotes.length ? ' emote' : ''}${mine ? ' mine' : ''}${seated ? '' : ' loose'}`;
   el.innerHTML = `${mine ? '' : `<span class="who">${esc(m.name)}</span>`}<span class="say">${esc(text)}</span>`;
+  if (typed) el.style.animationDuration = `${clamp(3.8 + text.length / 20, 3.8, 9).toFixed(1)}s`;   // time to read it
   $('chatLayer').appendChild(el);
   // over the top of the player's circle (the tail points at it), or under the dealer's cards
   const [ax, ay] = seated ? [G.seats[m.seat][0], G.seats[m.seat][1] - G.R - 4] : [G.cx, G.dealerY + G.cw * 1.25 + el.offsetHeight + 10];
@@ -1342,6 +1371,7 @@ async function showState(st) {
   if (!st.id) {   // back in the room
     T = S = null; layoutKey = '';
     toggleChat(false); $('chatBtn').classList.add('hidden'); $('chatLayer').replaceChildren(); bubbles.clear();
+    $('chatLog').replaceChildren(); $('chatLog').classList.add('hidden');
     $('tableView').classList.add('hidden'); $('room').classList.remove('hidden'); $('crumb').textContent = '';
     return;
   }

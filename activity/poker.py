@@ -843,7 +843,7 @@ class PokerHub:
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
             hello = json.loads(first.data)
-            session, guild_id, member, problem = await self.server.admit(hello, ws)
+            session, guild_id, member, problem = await self.server.admit(hello, ws, "poker")
             if problem:
                 await ws.send_str(fatal_text(problem))
                 return ws

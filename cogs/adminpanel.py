@@ -53,6 +53,22 @@ class BotDirectory:
             if server is not None:
                 await server.blackjack.set_double_side(guild_id, bool(value))
 
+    def _casino(self):
+        return getattr(self.bot.get_cog("SpinFrenzy"), "server", None)   # activity.server.ActivityServer
+
+    def online(self, guild_id: int) -> list[dict] | None:
+        """Who has a casino game open in this server now (None: the casino isn't running)."""
+        server = self._casino()
+        return server.online(guild_id) if server is not None else None
+
+    async def announce(self, guild_id: int, text: str, game: str | None, user_id: int | None, style: str,
+                       seconds: int) -> int | None:
+        """A message from the panel on top of the open casino games: how many players it reached."""
+        server = self._casino()
+        if server is None:
+            return None
+        return await server.announce(guild_id, text, game, user_id, style, seconds)
+
     async def crux_started(self, guild_id: int, user_id: int, until: float) -> None:
         """A crux given in the panel: their open casino games close and show the crux screen."""
         from cogs.crux import kick_from_activity

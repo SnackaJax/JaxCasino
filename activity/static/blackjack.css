@@ -321,6 +321,19 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 .chat-emotes button:hover, .chat-phrases button:hover { background: var(--panel2); border-color: var(--gold); }
 .chat-emotes button:active, .chat-phrases button:active { transform: scale(.97); }
 .chat-panel.cooling button { opacity: .5; }
+.chat-log { flex: none; max-height: 120px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column;
+  gap: 3px; padding: 6px 8px; border-radius: 10px; background: rgba(0,0,0,.25); font-size: 13px; line-height: 1.3; }
+.chat-log div { overflow-wrap: anywhere; }
+.chat-log b { color: var(--gold); font-weight: 800; }
+.chat-log .mine b { color: var(--gold2, var(--gold)); }
+.chat-type { display: flex; gap: 6px; flex: none; }
+.chat-type input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.06); color: inherit; font: inherit; font-size: 14px; }
+.chat-type input:focus { outline: none; border-color: var(--gold); }
+.chat-type button { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--gold); background: var(--gold);
+  color: #1a1408; font-weight: 800; cursor: pointer; }
+.chat-type button:disabled { opacity: .5; cursor: default; }
+.bubble.typed .say { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 #chatBtn[aria-expanded="true"] { border-color: var(--gold); }
 .chat-layer { position: absolute; inset: 0; pointer-events: none; z-index: 11; }
 .bubble { position: absolute; left: 0; top: 0; max-width: min(220px, 60%); padding: 6px 10px 7px; border-radius: 14px;

@@ -100,6 +100,9 @@ T_FRENZY = {"intro": 3.0, "pick": 9.0, "spin": 7.5, "done": 5.0}
 
 ResolveMember = Callable[[int, int], Awaitable["dict | None"]]
 
+ANNOUNCE_STYLES = ("info", "warning", "celebrate")   # how a message from the admin panel looks on the pages
+ANNOUNCE_MAX = 300                                   # characters
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -563,6 +566,8 @@ class ActivityServer:
         self.instance_guilds: dict[str, tuple[int | None, float]] = {}   # instance id -> (guild id, expiry)
         self.token_calls: dict[str, deque] = {}   # address ("" = everyone) -> times of recent sign-ins
         self.user_sockets: dict[int, weakref.WeakSet] = {}   # user id -> their open game connections
+        # every open game connection -> (guild id, game, user id, name): who a message from the admin panel reaches
+        self.connections: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         # playing on a website too (WEB_LOGIN_URL): list_guilds(user id) gives the servers they can play in there
         self.web = WebLogin(self, web_url, list_guilds) if web_url and list_guilds else None
 
@@ -922,10 +927,12 @@ class ActivityServer:
                     await inst.push_state()
         return ws
 
-    async def admit(self, hello: dict, ws: web.WebSocketResponse) -> tuple[Session | None, int | None, dict | None,
-                                                                         str | None]:
+    async def admit(self, hello: dict, ws: web.WebSocketResponse, game: str = "") -> tuple[Session | None, int | None,
+                                                                                         dict | None, str | None]:
         """Checks a page's first websocket message: (session, guild id, member, problem). Every game's connection
-        comes through here, so this is also where a player's open connections are counted."""
+        comes through here, so this is also where a player's open connections are counted, and remembered with their
+        game (spinfrenzy, blackjack, poker, banger, reef or heist; the admin panel's MESSAGE_GAMES) for messages
+        from the admin panel."""
         if not isinstance(hello, dict) or hello.get("type") != "join":
             return None, None, None, "Bad hello."
         session = self.sessions.get(str(hello.get("session", "")))
@@ -955,7 +962,38 @@ class ActivityServer:
         if until:   # on a /crux break
             return None, None, None, crux_problem(until)
         open_now.add(ws)
+        self.connections[ws] = (guild_id, game, session.user_id, str(member.get("name") or session.user_id))
         return session, guild_id, member, None
+
+    def online(self, guild_id: int) -> list[dict]:
+        """Who has a game open in this server now: {id, name, game} for every player and game."""
+        seen: dict[tuple[int, str], dict] = {}
+        for ws, (gid, game, uid, name) in list(self.connections.items()):
+            if gid == guild_id and not ws.closed:
+                seen[(uid, game)] = {"id": str(uid), "name": name, "game": game}
+        return sorted(seen.values(), key=lambda p: (p["game"], p["name"].lower()))
+
+    async def announce(self, guild_id: int, text: str, game: str | None = None, user_id: int | None = None,
+                       style: str = "info", seconds: int = 8) -> int:
+        """A message from the admin panel, shown on top of the game (static/crux.js) to everyone with a game open in
+        this server, or only those in one game, or one player. Returns how many players it reached."""
+        text = str(text).strip()[:ANNOUNCE_MAX]
+        data = json.dumps({"type": "announce", "text": text, "style": style if style in ANNOUNCE_STYLES else "info",
+                           "seconds": max(3, min(int(seconds), 60)), "now": now_ms()})
+        targets = [(ws, uid) for ws, (gid, g, uid, _) in list(self.connections.items())
+                   if gid == guild_id and not ws.closed and (game is None or g == game)
+                   and (user_id is None or uid == user_id)]
+
+        async def send(ws) -> None:
+            try:
+                await ws.send_str(data)
+            except (ConnectionResetError, RuntimeError, aiohttp.ClientError):
+                pass
+        await asyncio.gather(*(send(ws) for ws, _ in targets))
+        reached = {uid for _, uid in targets}
+        log.info("Activity: message from the admin panel to %s player(s) in guild %s (game %s): %r", len(reached),
+                 guild_id, game or "all", text[:80])
+        return len(reached)
 
     async def kick_crux(self, guild_id: int, user_id: int, until: float) -> None:
         """A player just started a /crux: their open games close and show the crux screen."""
@@ -991,7 +1029,7 @@ class ActivityServer:
         return web.json_response({"until": await self.db.crux_until(guild_id, session.user_id)})
 
     async def join(self, hello: dict, ws) -> tuple[Instance | None, Player | None, str | None]:
-        session, guild_id, member, problem = await self.admit(hello, ws)
+        session, guild_id, member, problem = await self.admit(hello, ws, "spinfrenzy")
         if problem:
             return None, None, problem
         instance_id = str(hello.get("instance_id"))[:100]

@@ -325,7 +325,7 @@ class HeistHub:
     async def join(self, hello: dict, ws) -> tuple[Table | None, HeistPlayer | None, str | None]:
         if not config.RACCOON_HEIST_ENABLED:
             return None, None, "Raccoon Heist isn't open yet."
-        session, guild_id, member, problem = await self.server.admit(hello, ws)
+        session, guild_id, member, problem = await self.server.admit(hello, ws, "heist")
         if problem:
             return None, None, problem
         table = self.tables.get(guild_id)

@@ -76,6 +76,29 @@ export type GameSettings = {
   bj_double_side: boolean
 }
 
+export type MessageStyle = "info" | "warning" | "celebrate"
+
+/** Messages to the open casino games (GET /api/messages) */
+export type GameMessages = {
+  /** false: the casino isn't running, so there's nobody to send to */
+  available: boolean
+  /** game key -> name */
+  games: Record<string, string>
+  /** who has a game open now: one entry per player and game */
+  online: { id: string; name: string; game: string; avatar?: string | null }[]
+  /** the latest messages sent, newest first */
+  sent: {
+    at: number
+    text: string
+    game: string | null
+    user: string | null
+    user_name: string | null
+    style: MessageStyle
+    seconds: number
+    reached: number
+  }[]
+}
+
 /** What an economy reset would do (GET /api/economy/reset) */
 export type ResetPreview = {
   players: number

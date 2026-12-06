@@ -936,7 +936,7 @@ async function doSpin(mode = 'spin') {
   setShownBalance(minus(shownBalance ?? balance, cost));
   sfx.spinStart();
   const answer = new Promise((res) => { waiter = res; });
-  if (!send({ type: 'spin', bet, mode })) { waiter = null; setBusy(false); setShownBalance(balance); toast('Not connected.'); return; }
+  if (!send({ type: 'spin', bet, mode, turbo })) { waiter = null; setBusy(false); setShownBalance(balance); toast('Not connected.'); return; }
   const out = dropOut();
   const round = await answer;
   await out;
@@ -1232,7 +1232,7 @@ async function finishUp(round) {
   setLastWin(pay);
   shownWin = 0;
   setShownBalance(balance, pay > 0);
-  send({ type: 'shown', round: round.id });
+  send({ type: 'shown', round: round.id, turbo });
   skipRequested = false;
   setBusy(false);
   renderBuys();

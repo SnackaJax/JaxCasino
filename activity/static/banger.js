@@ -855,7 +855,7 @@ async function doSpin(mode = 'spin') {
   const startedAt = performance.now();
   startReels();
   const answer = waitFor('round');
-  if (!send({ type: 'spin', bet, mode })) resolveWaiter('round', null);
+  if (!send({ type: 'spin', bet, mode, turbo })) resolveWaiter('round', null);
   const m = await answer;
   if (token !== flow) return;
   if (!m) {   // refused (not enough credits, …): put the reels back
@@ -1077,7 +1077,7 @@ async function finishRound(round, token) {
   setLastWin(s.payout);
   if (s.payout > 0 && round.bonus) setWinText(`TOTAL WIN ${amt(s.payout)}`, true);
   setShownBalance(s.balance, s.payout > 0);
-  send({ type: 'shown', round: round.id });
+  send({ type: 'shown', round: round.id, turbo });
   setBusy(false);
   if (autoOn) {
     await sleep(T(s.payout > stake ? 700 : 300));

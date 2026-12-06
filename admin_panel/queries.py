@@ -7,6 +7,7 @@ import time
 
 import config
 from database import Database, after_stats_reset
+from utils.bignum import to_int
 
 PERIODS = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": 0}
 # days shown in the per-day chart for each period
@@ -76,6 +77,10 @@ async def players(db: Database, guild_id: int) -> list[dict]:
     since_reset = {r["user_id"]: r["w"] for r in await _all(
         db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? AND ts>=? GROUP BY user_id",
         (guild_id, reset))} if reset else None
+    # Everything they ever bet, also before a stats reset (which zeroes users.total_wagered but keeps game_log). The
+    # bigger of the two, because the oldest games may predate game_log.
+    logged = {r["user_id"]: r["w"] for r in await _all(
+        db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? GROUP BY user_id", (guild_id,))}
     stats_resets = {r["user_id"]: r["ts"] for r in await _all(
         db, "SELECT user_id, ts FROM stats_resets WHERE guild_id=?", (guild_id,))}
     cruxes = await db.cruxes(guild_id)
@@ -99,6 +104,7 @@ async def players(db: Database, guild_id: int) -> list[dict]:
             "games": u["games_played"], "wins": u["wins"], "losses": u["losses"],
             "wagered": u["total_wagered"], "won": u["total_won"], "biggest_win": u["biggest_win"],
             "wagered_since_reset": u["total_wagered"] if since_reset is None else since_reset.get(uid, 0),
+            "wagered_all_time": max(to_int(u["total_wagered"]) or 0, to_int(logged.get(uid)) or 0),
             "economy_reset": reset,
             "net": net.get(uid, 0), "last_active": last.get(uid) or (u["last_daily"] or None),
             "played": round(play_time.get(uid, (0, 0))[0]), "played_week": round(play_time.get(uid, (0, 0))[1]),

@@ -140,9 +140,12 @@ export type Player = Person & {
   games: number
   wins: number
   losses: number
+  /** credits bet since their own stats reset (everything if they never had one) */
   wagered: number
   /** credits bet since the server's last economy reset (all of `wagered` if it never had one) */
   wagered_since_reset: number
+  /** every credit they ever bet, also before a stats reset */
+  wagered_all_time: number
   /** when the server's economy was last reset (unix seconds), null if never */
   economy_reset: number | null
   won: number

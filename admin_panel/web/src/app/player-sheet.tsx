@@ -84,7 +84,12 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
       <section className="grid grid-cols-3 gap-2">
         <Stat label="Games" value={credits(player.games)} />
         <Stat label="Win rate" value={pct(player.wins, player.games, 0)} />
-        <Stat label="Wagered" value={compact(player.wagered)} title={`${credits(player.wagered)} wagered in total`} />
+        <Stat
+          label="Wagered"
+          value={compact(player.wagered)}
+          title={`${credits(player.wagered)} wagered ${player.stats_reset ? "since their stats reset" : "in total"}`}
+        />
+        <Stat label="All-time wagered" value={compact(player.wagered_all_time ?? player.wagered)} title={`${credits(player.wagered_all_time ?? player.wagered)} wagered ever, also before a stats reset`} />
         <Stat label="Paid back" value={compact(player.won)} />
         <Stat label="Net" value={signed(player.net)} tone={player.net > 0 ? "good" : player.net < 0 ? "bad" : undefined} />
         <Stat label="Best win" value={compact(player.biggest_win)} />

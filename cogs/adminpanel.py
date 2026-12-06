@@ -62,12 +62,12 @@ class BotDirectory:
         return server.online(guild_id) if server is not None else None
 
     async def announce(self, guild_id: int, text: str, game: str | None, user_id: int | None, style: str,
-                       seconds: int) -> int | None:
+                       seconds: int, table: int | None = None, instance: str | None = None) -> int | None:
         """A message from the panel on top of the open casino games: how many players it reached."""
         server = self._casino()
         if server is None:
             return None
-        return await server.announce(guild_id, text, game, user_id, style, seconds)
+        return await server.announce(guild_id, text, game, user_id, style, seconds, table=table, instance=instance)
 
     async def crux_started(self, guild_id: int, user_id: int, until: float) -> None:
         """A crux given in the panel: their open casino games close and show the crux screen."""

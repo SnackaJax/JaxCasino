@@ -93,6 +93,8 @@ export type GameMessages = {
     game: string | null
     user: string | null
     user_name: string | null
+    /** a poker or blackjack table (sent from the Live games page) */
+    table?: number | null
     style: MessageStyle
     seconds: number
     reached: number

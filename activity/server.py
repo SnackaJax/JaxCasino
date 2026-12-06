@@ -974,15 +974,25 @@ class ActivityServer:
         return sorted(seen.values(), key=lambda p: (p["game"], p["name"].lower()))
 
     async def announce(self, guild_id: int, text: str, game: str | None = None, user_id: int | None = None,
-                       style: str = "info", seconds: int = 8) -> int:
+                       style: str = "info", seconds: int = 8, table: int | None = None,
+                       instance: str | None = None) -> int:
         """A message from the admin panel, shown on top of the game (static/crux.js) to everyone with a game open in
-        this server, or only those in one game, or one player. Returns how many players it reached."""
+        this server, or only those in one game, or one player. With `table` (poker or blackjack): only those looking
+        at that table; with `instance` (Spin Frenzy): only those at that wheel. Returns how many players it reached."""
         text = str(text).strip()[:ANNOUNCE_MAX]
         data = json.dumps({"type": "announce", "text": text, "style": style if style in ANNOUNCE_STYLES else "info",
                            "seconds": max(3, min(int(seconds), 60)), "now": now_ms()})
+        within: set | None = None      # the connections a table or wheel has open (None: no such limit)
+        if table is not None and game in ("poker", "blackjack"):
+            room = (self.poker if game == "poker" else self.blackjack).rooms.get(guild_id)
+            within = {ws for v in (room.viewers.values() if room else ()) if v.watching == table for ws in v.sockets}
+        elif instance is not None and game == "spinfrenzy":
+            inst = self.instances.get(instance)
+            players = inst.players.values() if inst is not None and inst.guild_id == guild_id else ()
+            within = {ws for p in players for ws in p.sockets}
         targets = [(ws, uid) for ws, (gid, g, uid, _) in list(self.connections.items())
                    if gid == guild_id and not ws.closed and (game is None or g == game)
-                   and (user_id is None or uid == user_id)]
+                   and (user_id is None or uid == user_id) and (within is None or ws in within)]
 
         async def send(ws) -> None:
             try:
@@ -991,8 +1001,9 @@ class ActivityServer:
                 pass
         await asyncio.gather(*(send(ws) for ws, _ in targets))
         reached = {uid for _, uid in targets}
-        log.info("Activity: message from the admin panel to %s player(s) in guild %s (game %s): %r", len(reached),
-                 guild_id, game or "all", text[:80])
+        log.info("Activity: message from the admin panel to %s player(s) in guild %s (game %s%s): %r", len(reached),
+                 guild_id, game or "all", f", table {table}" if table is not None else
+                 f", wheel {instance}" if instance is not None else "", text[:80])
         return len(reached)
 
     async def kick_crux(self, guild_id: int, user_id: int, until: float) -> None:

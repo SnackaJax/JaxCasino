@@ -42,8 +42,9 @@ Routes
   GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_double_side": false}
   POST /api/settings                 {guild, key, value}: changes one of them; the games pick it up straight away
   GET  /api/messages?guild=          who has a casino game open now, the games, and the latest messages sent
-  POST /api/messages                 {guild, text, game?, user?, style: info|warning|celebrate, seconds}: a message
-                                     on top of the open casino games (everyone, one game or one player)
+  POST /api/messages                 {guild, text, game?, user?, table?, instance?, style: info|warning|celebrate,
+                                     seconds}: a message on top of the open casino games (everyone, one game, one
+                                     player, one poker or blackjack table, or one Spin Frenzy wheel)
   GET  /api/economy/reset?guild=     what an economy reset would do: players, starting balance, credits held, in play
   POST /api/economy/reset            {guild, confirm: "RESET <guild id>"}: every player to the starting balance, in
                                      one transaction, logged as admin edits; refused (409) while credits are in play
@@ -138,7 +139,8 @@ class Directory(Protocol):
     async def setting_changed(self, guild_id: int, key: str, value: Any) -> None: ...  # tells the running games
     # optional, for the messages page (None: the casino isn't running):
     # def online(self, guild_id: int) -> list[dict] | None                      who has a game open: {id, name, game}
-    # async def announce(self, guild_id, text, game, user_id, style, seconds) -> int | None   players reached
+    # async def announce(self, guild_id, text, game, user_id, style, seconds, table=None, instance=None)
+    #     -> int | None                                                     players reached
 
 
 
@@ -766,6 +768,12 @@ class AdminPanel:
         user = str(body.get("user") or "")
         if user and not user.isdigit():
             raise web.HTTPBadRequest(text="bad player")
+        table = body.get("table")
+        if table is not None and (game not in ("poker", "blackjack") or type(table) is not int):
+            raise web.HTTPBadRequest(text="a table needs game poker or blackjack and a table number")
+        instance = body.get("instance")
+        if instance is not None and (game != "spinfrenzy" or not isinstance(instance, str) or len(instance) > 100):
+            raise web.HTTPBadRequest(text="a wheel needs game spinfrenzy and its instance id")
         style = body.get("style") if body.get("style") in ("info", "warning", "celebrate") else "info"
         seconds = body.get("seconds", 8)
         if type(seconds) is not int or not 3 <= seconds <= 60:
@@ -773,7 +781,8 @@ class AdminPanel:
         announce = getattr(self.directory, "announce", None)
         if announce is None:
             raise web.HTTPServiceUnavailable(text="The casino isn't running, so there's nobody to send it to.")
-        reached = await announce(int(gid), text, game, int(user) if user else None, style, seconds)
+        reached = await announce(int(gid), text, game, int(user) if user else None, style, seconds,
+                                 table=table, instance=instance)
         if reached is None:
             raise web.HTTPServiceUnavailable(text="The casino isn't running, so there's nobody to send it to.")
         name = None
@@ -781,7 +790,8 @@ class AdminPanel:
             m = self.directory.member(int(gid), int(user))
             name = m["name"] if m else user
         self.sent_messages.append({"guild": gid, "at": int(time.time()), "text": text, "game": game, "user": user or None,
-                                   "user_name": name, "style": style, "seconds": seconds, "reached": reached})
+                                   "user_name": name, "table": table, "style": style, "seconds": seconds,
+                                   "reached": reached})
         log.info("Admin panel: message sent in %s to %s player(s)", gid, reached)
         return json_response({"reached": reached})
 

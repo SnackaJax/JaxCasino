@@ -283,7 +283,8 @@ export function MessagesPage({ guild }: { guild: Guild }) {
                           <p className="break-words">{m.text}</p>
                           <p className="text-muted-foreground text-xs">
                             {ago(m.at)} · to {m.user_name ?? "everyone"}
-                            {m.game ? ` in ${games[m.game] ?? m.game}` : ""} · reached {m.reached}
+                            {m.game ? ` in ${games[m.game] ?? m.game}` : ""}
+                            {m.table != null ? `, table ${m.table}` : ""} · reached {m.reached}
                           </p>
                         </div>
                       </li>

@@ -118,6 +118,13 @@ PHRASES = ("Kom maar hier met die poen! 💰", "Kassa! 💸", "Doe mij nog maar 
 QUICK_CHATS = EMOTES + PHRASES
 CHAT_BURST, CHAT_WINDOW, CHAT_GAP = 4, 8.0, 0.8   # at most 4 chats per 8 seconds, 0.8 s apart
 CHAT_MAX = 120                                    # characters in a typed chat
+
+
+def clean_chat(text: str) -> str:
+    """A typed chat as one line, without control or invisible formatting characters (emoji joiners stay). Poker's
+    chat uses it too."""
+    words = ("".join(c for c in w if c.isprintable() or c in "\u200d\ufe0f") for w in text.split())
+    return " ".join(w for w in words if w)
 RED = set("♥♦")
 
 
@@ -1165,9 +1172,7 @@ class Room:
         if text is not None:
             if not isinstance(text, str):
                 raise Rejected("Invalid chat.")
-            # one line, no control or invisible formatting characters (emoji joiners stay)
-            words = ("".join(c for c in w if c.isprintable() or c in "\u200d\ufe0f") for w in text.split())
-            text = " ".join(w for w in words if w)
+            text = clean_chat(text)
             if not text:
                 raise Rejected("Type something first.")
             if len(text) > CHAT_MAX:

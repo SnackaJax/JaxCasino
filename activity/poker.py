@@ -11,8 +11,11 @@ Websocket /ws/poker. The page sends:
   {"type": "watch", "table": id | null}                     look at a table (or back to the room list)
   {"type": "sit"} / {"type": "leave"} / {"type": "stay"} / {"type": "start"}   at the table you're watching
   {"type": "act", "action": "fold"|"check_call"|"raise"|"allin", "to": int}
+  {"type": "chat", "id": int} / {"type": "chat", "text": str}   a quick chat (an emote or a phrase from
+       QUICK_CHATS) or something the player typed, like blackjack's chat (activity/blackjack.py)
 The server sends "welcome", "room" (the list of tables), "table" (the table you're watching, with your own cards
-and an "event" describing what just happened, for the page's animations), "me" (balance), "error" and "fatal".
+and an "event" describing what just happened, for the page's animations), "chat" (someone at your table said
+something), "me" (balance), "error" and "fatal".
 
 The server paces a hand so the page can animate it: a short pause after the deal and after each new board card,
 before the next player's turn starts.
@@ -33,11 +36,20 @@ import config
 from utils.cards import Card, new_deck
 from utils.hand_eval import best_hand, hand_name
 from utils.rng import rng
+from activity.blackjack import CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, EMOTES, clean_chat
 from activity.fatal import fatal_text
 from utils.bignum import mul_floor
 from utils import bignum
 
 log = logging.getLogger("jaxcasino.activity.poker")
+# Quick chats at a table (the same emotes as blackjack, phrases of its own): {"id": n} is an index into EMOTES +
+# PHRASES; the pages get both lists in the welcome. Typed chats ({"text"}) follow blackjack's rules (CHAT_MAX).
+PHRASES = ("All-in, kom maar op! 💰", "Kassa! 💸", "Ik voel 'm, deze is raak! 🔥", "Mooie hand! 👏",
+           "Wat een river! 🌊", "Bluf je nou? 🤨", "Pokerface 😐", "Wie niet waagt, die niet wint! 🎲", "Eitje! 🥚",
+           "Hoppa! 🙌", "Wat een mazzelaar! 🍀", "Gefeliciteerd! 🎉", "Pfoe, dat was spannend 😅",
+           "Ik had moeten folden… 🤦", "Daar gaat m'n stack… 😭", "Dit is gewoon diefstal 😤",
+           "Volgende hand beter 🙃", "Niet zeuren, gewoon spelen 😎", "Gezellig hier! 🍻")
+QUICK_CHATS = EMOTES + PHRASES
 
 GAME = "poker"
 LOG_KEEP = 100   # table log lines kept
@@ -682,6 +694,7 @@ class Viewer:
     avatar: bool
     sockets: set = field(default_factory=set)
     watching: int | None = None
+    chats: list = field(default_factory=list)   # when this player last chatted
 
 
 class Room:
@@ -776,6 +789,8 @@ class Room:
             v.watching = tid
             await self.push_view(v.user_id)
             await self.push_room()
+        elif kind == "chat":
+            await self.chat(v, msg.get("id"), msg.get("text"))
         elif kind in ("sit", "leave", "stay", "start", "act"):
             t = self.tables.get(v.watching) if v.watching is not None else None
             if t is None:
@@ -811,6 +826,37 @@ class Room:
                         raise Rejected("Invalid action.")
                     await t.act(v.user_id, action, raise_to)
 
+    async def chat(self, v: Viewer, chat_id, text=None) -> None:
+        """A chat to everyone looking at the table: over the player's seat, or (for someone watching) under the
+        board. Either a quick chat (chat_id) or typed text."""
+        t = self.tables.get(v.watching) if v.watching is not None else None
+        if t is None:
+            raise Rejected("Open a table first.")
+        if text is not None:
+            if not isinstance(text, str):
+                raise Rejected("Invalid chat.")
+            text = clean_chat(text)
+            if not text:
+                raise Rejected("Type something first.")
+            if len(text) > CHAT_MAX:
+                raise Rejected(f"That's too long (at most {CHAT_MAX} characters).")
+        elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
+            raise Rejected("Invalid chat.")
+        now = time.monotonic()
+        v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
+        if len(v.chats) >= CHAT_BURST or (v.chats and now - v.chats[-1] < CHAT_GAP):
+            raise Rejected("Easy there! One at a time.")
+        v.chats.append(now)
+        seat = t.seat_of(v.user_id)
+        data = {"type": "chat", "table": t.id, "from": str(v.user_id), "name": v.name,
+                "seat": t.index_of(seat) if seat else -1}
+        if text is not None:
+            data["text"] = text
+        else:
+            data["id"] = chat_id
+        watchers = [uid for uid, w in self.viewers.items() if w.watching == t.id]
+        await asyncio.gather(*(self.to_user(uid, data) for uid in watchers))
+
 
 class PokerHub:
     def __init__(self, server):
@@ -831,7 +877,8 @@ class PokerHub:
         self.server.voice.wake()   # the announcer's voice loads while they pick a table
         return {"type": "welcome", "you": str(user_id), "min_buy_in": max(20, s.min_bet), "buy_ins": buy_ins(s),
                 "turn_time": TURN_TIME,
-                "max_tables": MAX_TABLES, "rake": config.POKER_RAKE, "server_voice": self.server.voice.available}
+                "max_tables": MAX_TABLES, "rake": config.POKER_RAKE, "server_voice": self.server.voice.available,
+                "emotes": EMOTES, "phrases": PHRASES}
 
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)

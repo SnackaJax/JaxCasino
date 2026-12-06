@@ -14,6 +14,7 @@
       <div class="logo"><span class="suit">♠</span> HOLD'EM</div>
       <div class="crumb" id="crumb"></div>
       <div class="top-right">
+        <button class="icon-btn hidden" id="chatBtn" title="Chat" aria-label="Chat" aria-expanded="false">💬</button>
         <button class="icon-btn hidden" id="voiceBtn" title="Announcer's voice on/off" aria-label="Announcer's voice on/off">🗣</button>
         <button class="icon-btn" id="muteBtn" title="Sound on/off" aria-label="Sound on/off">🔊</button>
         <button class="icon-btn" id="infoBtn" title="How to play" aria-label="How to play">?</button>
@@ -67,6 +68,7 @@
         </div>
         <div class="seats" id="seats"></div>
         <div class="fly-layer" id="flyLayer"></div>
+        <div class="chat-layer" id="chatLayer"></div>
         <div class="table-msg hidden" id="tableMsg"></div>
       </section>
       <aside class="table-side">
@@ -97,6 +99,15 @@
       </footer>
     </main>
 
+    <div class="chat-panel hidden" id="chatPanel" role="dialog" aria-label="Chat">
+      <div class="chat-log hidden" id="chatLog" aria-live="polite"></div>
+      <form class="chat-type" id="chatForm" autocomplete="off">
+        <input id="chatInput" type="text" maxlength="120" placeholder="Say something…" enterkeyhint="send" aria-label="Chat message">
+        <button type="submit" id="chatSend">Send</button>
+      </form>
+      <div class="chat-emotes" id="chatEmotes"></div>
+      <div class="chat-phrases" id="chatPhrases"></div>
+    </div>
     <div class="toast hidden" id="toast"></div>
     <div class="overlay" id="loading"><div class="spinner"></div><div id="loadingText">Connecting…</div></div>
   </div>

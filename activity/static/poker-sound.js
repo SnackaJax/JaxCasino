@@ -83,6 +83,7 @@ const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 export const sfx = {
   click() { tone({ f: 1500, f2: 1000, dur: 0.04, type: 'triangle', vol: 0.1 }); },
+  pop() { tone({ f: 700, f2: 1300, dur: 0.07, type: 'sine', vol: 0.12 }); tone({ f: 1500, dur: 0.05, type: 'sine', vol: 0.05, at: 0.05 }); },   // a chat bubble
   error() { tone({ f: 220, dur: 0.14, type: 'square', vol: 0.06 }); },
   // a card sliding across the felt
   deal() { noise({ dur: 0.11, vol: 0.22, f: 3500, f2: 1500, q: 0.8, attack: 0.15 }); },

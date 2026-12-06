@@ -92,13 +92,14 @@ function onMessage(m) {
   switch (m.type) {
     case 'announce': if (window.showAnnounce) window.showAnnounce(m); break;   // from the admin panel (crux.js)
     case 'welcome':
-      W = m; myId = m.you; setupForm(); setupInfo(); $('loading').classList.add('hidden');
+      W = m; myId = m.you; setupForm(); setupInfo(); setupChat(); $('loading').classList.add('hidden');
       if (m.server_voice) useServerVoice(session, []);
       updateVoiceBtn();
       break;
     case 'me': balance = m.balance; showBalance(); renderForm(); break;
     case 'room': room = m; renderRoom(); break;
     case 'table': enqueue(m); break;
+    case 'chat': showChat(m); break;
     case 'notice': toast(m.message, true); break;
     case 'error': toast(m.message); sfx.error(); setActButtons(true); break;
     case 'fatal':
@@ -110,10 +111,11 @@ function onMessage(m) {
   }
 }
 
-// the balance in the header, shortened on narrow screens (9.08M) so the header always fits
+// the balance in the header, shortened on narrow screens (9.08M, or 999k on a phone) so the header always fits
 function showBalance() {
   const el = $('balance');
-  el.textContent = (innerWidth < 520 && balance >= 1e6) || num(balance) >= 1e30 ? shortNum(balance) : fmt(balance);
+  const from = innerWidth < 420 ? 1e5 : 1e6;
+  el.textContent = (innerWidth < 520 && num(balance) >= from) || num(balance) >= 1e30 ? shortNum(balance) : fmt(balance);
   el.parentElement.title = `${fmt(balance)} credits`;
 }
 window.addEventListener('resize', () => {
@@ -275,6 +277,7 @@ function setupInfo() {
       seconds; if time runs out you check (or fold), and after two timeouts in a row you're taken off the table.</li>
       <li>All-in players can only win what they matched from each player: side pots are made automatically.</li>
       <li>Anyone in the server can watch a table. The table's host deals the first hand once two players sit.</li>
+      <li>💬 at the top: chat with everyone at the table. Type your own message, or pick an emote or a quick phrase.</li>
     </ul>
     ${W.rake ? `<p>The house takes ${(W.rake * 100).toFixed(1)}% of every contested pot.</p>` : ''}
     <p>If the bot restarts during a hand, everyone gets back the chips they had when that hand started.</p>
@@ -674,6 +677,112 @@ onBack(() => {
   return true;
 });
 
+// ================================================================== chat
+// Typed messages, or emotes and (Dutch) phrases from a fixed list the server sends; a chat shows as a speech bubble
+// over the player's seat, or under the board for someone who's only watching, and in the panel's history. The server
+// limits how often anyone can chat.
+const bubbles = new Map();   // user id -> their bubble on the table now
+let chatCooling = false;
+function setupChat() {
+  if (!W.emotes) return;
+  $('chatEmotes').innerHTML = W.emotes.map((e, i) => `<button type="button" data-id="${i}">${esc(e)}</button>`).join('');
+  $('chatPhrases').innerHTML = W.phrases.map((t, i) => `<button type="button" data-id="${W.emotes.length + i}">${esc(t)}</button>`).join('');
+}
+function toggleChat(open = $('chatPanel').classList.contains('hidden')) {
+  $('chatPanel').classList.toggle('hidden', !open);
+  $('chatBtn').setAttribute('aria-expanded', String(open));
+  if (open && matchMedia('(pointer: fine)').matches) $('chatInput').focus();   // not on phones: no keyboard popping up
+}
+function coolChat() {
+  chatCooling = true; $('chatPanel').classList.add('cooling'); $('chatSend').disabled = true;
+  setTimeout(() => { chatCooling = false; $('chatPanel').classList.remove('cooling'); $('chatSend').disabled = false; }, 900);
+}
+$('chatBtn').addEventListener('click', () => { unlock(); sfx.click(); toggleChat(); });
+$('chatPanel').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-id]');
+  if (!b || chatCooling) return;
+  unlock();
+  send({ type: 'chat', id: Number(b.dataset.id) });
+  toggleChat(false);
+  coolChat();
+});
+$('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('chatInput').value.trim();
+  if (!text || chatCooling) return;
+  unlock();
+  send({ type: 'chat', text });
+  $('chatInput').value = '';
+  coolChat();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('chatPanel').classList.contains('hidden') && !e.target.closest('#chatPanel, #chatBtn')) toggleChat(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleChat(false); });
+
+function logChat(m, text) {
+  const log = $('chatLog');
+  const line = document.createElement('div');
+  if (m.from === myId) line.className = 'mine';
+  line.innerHTML = `<b>${esc(m.from === myId ? 'You' : m.name)}:</b> ${esc(text)}`;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 8;
+  log.appendChild(line);
+  while (log.children.length > 40) log.firstElementChild.remove();
+  log.classList.remove('hidden');
+  if (atEnd || m.from === myId) log.scrollTop = log.scrollHeight;
+}
+
+// where an element is inside the table area: [left, top, right, bottom]
+function boxIn(el) {
+  const a = area.getBoundingClientRect(), r = el.getBoundingClientRect();
+  return [r.left - a.left, r.top - a.top, r.right - a.left, r.bottom - a.top];
+}
+function showChat(m) {
+  if (!T || !W || m.table !== T.id || $('tableView').classList.contains('hidden')) return;
+  const typed = typeof m.text === 'string';
+  const text = typed ? m.text : [...W.emotes, ...W.phrases][m.id];
+  if (!text) return;
+  logChat(m, text);
+  const old = bubbles.get(m.from);
+  if (old) old.remove();
+  const seatEl = m.seat >= 0 && T.seats[m.seat] && T.seats[m.seat].id === m.from && seatEls[m.seat] ? seatEls[m.seat].root : null;
+  const mine = m.from === myId;
+  const el = document.createElement('div');
+  el.className = `bubble${typed ? ' typed' : m.id < W.emotes.length ? ' emote' : ''}${mine ? ' mine' : ''}${seatEl ? '' : ' loose'}`;
+  el.innerHTML = `${mine ? '' : `<span class="who">${esc(m.name)}</span>`}<span class="say">${esc(text)}</span>`;
+  if (typed) el.style.animationDuration = `${clamp(3.8 + text.length / 20, 3.8, 9).toFixed(1)}s`;   // time to read it
+  $('chatLayer').appendChild(el);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  // over the top of the player's seat (the tail points at it), or under the board
+  let ax, ay, below = false;
+  if (seatEl) {
+    const [l, t, r, b] = boxIn(seatEl);
+    ax = (l + r) / 2; ay = t - 2;
+    // a seat at the top edge has no room above it: the bubble goes under the seat, its tail pointing up
+    if (ay - h - 8 < 4) { below = true; ay = b + h + 10; el.classList.add('below'); }
+  } else {
+    const [l, , r, b] = boxIn($('board'));
+    ax = (l + r) / 2; ay = b + h + 10;
+  }
+  const left = clamp(ax - w / 2, 4, Math.max(4, area.clientWidth - w - 4));
+  // out of the way of the bubbles already there: a seat's bubble moves up (its tail still points down at the seat),
+  // a watcher's moves down
+  let top = Math.max(4, ay - h - 8);
+  for (let pass = 0; pass < 4; pass++) {
+    const hit = [...bubbles.values()].find((b) => b !== old && b.isConnected && left < b._x + b._w + 4 && b._x < left + w + 4
+      && top < b._y + b._h + 4 && b._y < top + h + 4);
+    if (!hit) break;
+    top = seatEl && !below ? Math.max(4, hit._y - h - 6) : hit._y + hit._h + 6;
+  }
+  Object.assign(el, { _x: left, _y: top, _w: w, _h: h });
+  el.style.left = `${left.toFixed(0)}px`;
+  el.style.top = `${top.toFixed(0)}px`;
+  el.style.setProperty('--tail', `${clamp(ax - left, 14, w - 14).toFixed(0)}px`);
+  bubbles.set(m.from, el);
+  el.addEventListener('animationend', () => { el.remove(); if (bubbles.get(m.from) === el) bubbles.delete(m.from); });
+  sfx.pop();
+}
+
 // ================================================================== animations
 // Table states are shown one after another; each runs its animation first (unless many are waiting, then they're
 // drawn straight away to catch up).
@@ -686,10 +795,13 @@ function enqueue(st) {
 async function showState(st) {
   if (!st.id) {   // back in the room
     T = null; layoutKey = '';
+    toggleChat(false); $('chatBtn').classList.add('hidden'); $('chatLayer').replaceChildren(); bubbles.clear();
+    $('chatLog').replaceChildren(); $('chatLog').classList.add('hidden');
     $('tableView').classList.add('hidden'); $('room').classList.remove('hidden'); $('crumb').textContent = '';
     return;
   }
   $('room').classList.add('hidden'); $('tableView').classList.remove('hidden');
+  $('chatBtn').classList.toggle('hidden', !W || !W.emotes);
   const prev = T;
   const sameTable = prev && prev.id === st.id && layoutKey === `${st.id}|${st.you}|${st.seats.map((s) => s.id).join(',')}`;
   // no animation when it can't be seen (the window is in the background: browsers pause animations there, so the

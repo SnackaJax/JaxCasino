@@ -203,6 +203,57 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 @keyframes floatup { 0% { opacity: 0; transform: translate(-50%, -20%); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -160%); } }
 .fly-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .fly-layer > * { position: absolute; left: 0; top: 0; will-change: transform; }
+
+/* chat: the panel under the header (typed messages, emotes and quick phrases), and speech bubbles over the seats */
+.chat-panel { position: fixed; top: 52px; right: 10px; z-index: 50; width: min(320px, calc(100vw - 20px));
+  max-height: min(430px, calc(100vh - 70px)); display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 30px rgba(0,0,0,.6);
+  animation: chatpanel .16s ease-out; }
+@keyframes chatpanel { from { opacity: 0; transform: translateY(-6px); } }
+.chat-emotes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; flex: none; }
+.chat-emotes button { font-size: 22px; line-height: 1; padding: 6px 0; border-radius: 10px; border: 1px solid transparent;
+  background: rgba(255,255,255,.04); cursor: pointer; }
+.chat-phrases { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+.chat-phrases button { text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.03); color: var(--text); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.chat-emotes button:hover, .chat-phrases button:hover { background: var(--panel2); border-color: var(--gold); }
+.chat-emotes button:active, .chat-phrases button:active { transform: scale(.97); }
+.chat-panel.cooling button { opacity: .5; }
+#chatBtn[aria-expanded="true"] { border-color: var(--gold); }
+.chat-log { flex: none; max-height: 120px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column;
+  gap: 3px; padding: 6px 8px; border-radius: 10px; background: rgba(0,0,0,.25); font-size: 13px; line-height: 1.3; }
+.chat-log div { overflow-wrap: anywhere; }
+.chat-log b { color: var(--gold); font-weight: 800; }
+.chat-log .mine b { color: var(--gold2); }
+.chat-type { display: flex; gap: 6px; flex: none; }
+.chat-type input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(255,255,255,.06); color: inherit; font: inherit; font-size: 14px; }
+.chat-type input:focus { outline: none; border-color: var(--gold); }
+.chat-type button { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--gold); background: var(--gold);
+  color: #2b1a00; font: inherit; font-weight: 800; cursor: pointer; }
+.chat-type button:disabled { opacity: .5; cursor: default; }
+.chat-layer { position: absolute; inset: 0; pointer-events: none; z-index: 11; }
+.bubble { position: absolute; left: 0; top: 0; max-width: min(220px, 60%); padding: 6px 10px 7px; border-radius: 14px;
+  background: #fffdf5; color: #1a1408; font-weight: 800; font-size: 14px; line-height: 1.25; text-align: center;
+  box-shadow: 0 4px 14px rgba(0,0,0,.55); transform-origin: var(--tail, 50%) 100%;
+  animation: bubble 3.8s cubic-bezier(.2, 1.3, .4, 1) forwards; }
+.bubble::after { content: ''; position: absolute; left: var(--tail, 50%); bottom: -7px; margin-left: -7px;
+  border: 7px solid transparent; border-bottom: 0; border-top-color: #fffdf5; }
+.bubble .who { display: block; font-size: 10px; font-weight: 800; color: #8a6a1d; text-transform: uppercase; letter-spacing: .4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble .say { display: block; }
+.bubble.emote { padding: 2px 10px 4px; }
+.bubble.emote .say { font-size: 30px; line-height: 1.1; }
+.bubble.typed .say { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.bubble.mine { background: #fff3c4; }
+.bubble.mine::after { border-top-color: #fff3c4; }
+.bubble.loose::after { display: none; }
+.bubble.below { transform-origin: var(--tail, 50%) 0; }
+.bubble.below::after { bottom: auto; top: -7px; border-top: 0; border-bottom: 7px solid #fffdf5; }
+.bubble.mine.below::after { border-bottom-color: #fff3c4; }
+@keyframes bubble { 0% { opacity: 0; scale: .4; } 8% { opacity: 1; scale: 1; } 85% { opacity: 1; translate: 0 0; }
+  100% { opacity: 0; translate: 0 -10px; } }
+@media (max-width: 600px) { .bubble { font-size: 12px; padding: 5px 8px 6px; } .bubble.emote .say { font-size: 26px; } }
 .table-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; text-align: center; font-weight: 700;
   color: var(--muted); background: rgba(0,0,0,.5); padding: 10px 18px; border-radius: 12px; max-width: 70%; }
 

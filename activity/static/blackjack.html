@@ -50,6 +50,14 @@
             <div class="lbl">Seats</div>
             <div class="seat-pick" id="seatPick"></div>
           </div>
+          <div class="field">
+            <div class="lbl">Turns</div>
+            <div class="mode-pick" id="modePick">
+              <button data-speed="0">In seat order</button>
+              <button data-speed="1">Speed Blackjack</button>
+            </div>
+            <div class="hint" id="modeHint"></div>
+          </div>
           <button class="btn btn-gold" id="createBtn">Open table and sit down</button>
         </div>
         <div class="panel">
@@ -80,6 +88,11 @@
         <div class="neon-badge hidden" id="neonBadge" title="Side bets pay double: every win is paid out, then doubled"><span class="neon-two">2×</span><span class="neon-word">SIDE BETS</span></div>
         <div class="banner hidden" id="banner"></div>
         <div class="chat-layer" id="chatLayer"></div>
+        <div class="seat-strip hidden" id="seatStrip" aria-label="Every seat at the table">
+          <button class="ss-more" id="ssLeft" aria-label="Seats further left"></button>
+          <div class="ss-dots" id="ssDots"></div>
+          <button class="ss-more" id="ssRight" aria-label="Seats further right"></button>
+        </div>
       </section>
       <aside class="table-side">
         <div class="panel table-info" id="tableInfo"></div>

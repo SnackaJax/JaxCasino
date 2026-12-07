@@ -91,6 +91,12 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 .seat-pick { display: flex; gap: 6px; flex-wrap: wrap; }
 .seat-pick button { width: 34px; height: 34px; border-radius: 8px; border: 2px solid var(--line); background: var(--panel); cursor: pointer; font-weight: 800; }
 .seat-pick button.on { background: var(--gold); color: #2b1a00; border-color: #fff0b0; }
+.mode-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.mode-pick button { flex: 1 1 auto; min-height: 36px; padding: 0 10px; border-radius: 8px; border: 2px solid var(--line); background: var(--panel);
+  cursor: pointer; font-weight: 800; white-space: nowrap; }
+.mode-pick button.on { background: var(--gold); color: #2b1a00; border-color: #fff0b0; }
+.speed-tag { display: inline-block; font-size: 10px; font-weight: 900; letter-spacing: .5px; color: #2b1a00; vertical-align: 1px;
+  background: linear-gradient(180deg, #f6d36b, #c8952c); border-radius: 99px; padding: 1px 7px; margin-left: 6px; }
 .open-table .btn { width: 100%; }
 .people { display: flex; flex-direction: column; gap: 6px; }
 .person { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -197,8 +203,8 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 5px;
   background: rgba(5, 12, 20, .88); border: 1.5px solid rgba(255,255,255,.3); color: #fff; font-weight: 900; font-size: 11px;
   line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; transition: transform .42s cubic-bezier(.2,.8,.3,1), opacity .3s; }
-.rail.done { opacity: .6; }
-.rail.on { border-color: var(--gold); color: var(--gold2); box-shadow: 0 0 8px rgba(232, 189, 87, .7); opacity: 1; }
+.rail.done { opacity: calc(.6 * var(--vis, 1)); }
+.rail.on { border-color: var(--gold); color: var(--gold2); box-shadow: 0 0 8px rgba(232, 189, 87, .7); opacity: var(--vis, 1); }
 .rail.bust, .rail.lose { background: #4a1010; border-color: var(--bad); color: #ffb3b3; }
 .rail.win { background: #0f3d22; border-color: var(--good); color: #b8f5cc; }
 .rail.blackjack { background: linear-gradient(180deg, #f6d36b, #c8952c); color: #2b1a00; border-color: #fff0b0; }
@@ -213,6 +219,31 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 /* the seats: a betting circle on the felt with the player's plate below it */
 .spots { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .spot { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* the turning table (big tables): seats out of sight fade out, and nothing slides behind while it turns */
+.bcard, .total, .stamp, .rail { opacity: var(--vis, 1); }
+.spot.offcam, .spot.offcam * { pointer-events: none !important; }
+.cam-moving .bcard, .cam-moving .total, .cam-moving .stamp, .cam-moving .rail { transition: none !important; }
+.table-area.turning { touch-action: pan-y; }
+.seat-strip { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); width: min(94%, 620px); height: 20px;
+  display: flex; align-items: center; gap: 6px; z-index: 6; }
+.ss-dots { position: relative; flex: 1; min-width: 0; height: 14px; display: flex; flex-direction: row-reverse; gap: 2px; }
+.ss-dots .d { flex: 1 1 0; min-width: 0; height: 100%; border: 0; padding: 0; border-radius: 3px; background: #2c3a4f; cursor: pointer; }
+.ss-dots .d.empty { background: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.18); }
+.ss-dots .d.bet, .ss-dots .d.wait { background: #4a5d78; }
+.ss-dots .d.play { background: var(--gold); animation: ssPulse 1s ease-in-out infinite; }
+.ss-dots .d.done { background: #7d91ad; }
+.ss-dots .d.win { background: var(--good); }
+.ss-dots .d.lose { background: var(--bad); }
+.ss-dots .d.push { background: #9fb4ff; }
+.ss-dots .d.me { box-shadow: 0 0 0 2px #fff; }
+.ss-win { position: absolute; left: 0; top: -3px; bottom: -3px; border: 2px solid rgba(255, 240, 184, .85); border-radius: 5px;
+  pointer-events: none; }
+.ss-more { flex: none; min-width: 26px; height: 20px; padding: 0 4px; border: 0; background: none; color: var(--muted);
+  font-family: inherit; font-weight: 900; font-size: 11px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.ss-more:empty { visibility: hidden; }
+.ss-more.hot { color: var(--gold2); }
+@keyframes ssPulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ss-dots .d.play { animation: none; } }
 .circle { position: absolute; left: 0; top: 0; width: var(--cr, 48px); height: var(--cr, 48px); transform: translate(-50%, -50%); border-radius: 50%;
   border: 2px solid rgba(255, 226, 140, .5); background: radial-gradient(circle, rgba(255,255,255,.06), rgba(0,0,0,.12));
   box-shadow: inset 0 0 0 4px rgba(0,0,0,.08); transition: border-color .2s, box-shadow .2s; }
@@ -505,8 +536,9 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   .my-total { width: auto; min-width: 40px; }
 }
 
-/* the winstreak medal on a name plate (see setStreak): the number of wins in a row on a little medal with a ribbon */
-.plate .streak { position: absolute; top: -12px; right: -9px; z-index: 3; min-width: 22px; height: 22px; padding: 0 4px;
+/* the winstreak medal on a name plate (see setStreak): the number of wins in a row on a little medal with a ribbon,
+   hanging from the plate's bottom corner (on top, it covered the 21+3 bet's amount; the layout leaves room below) */
+.plate .streak { position: absolute; bottom: -12px; right: -11px; z-index: 3; min-width: 22px; height: 22px; padding: 0 4px;
   border-radius: 999px; display: grid; place-items: center; font-size: 11px; font-weight: 900; line-height: 1;
   font-variant-numeric: tabular-nums; pointer-events: auto; cursor: default; color: #3a2000; border: 2px solid #7a4a1a;
   background: radial-gradient(circle at 35% 30%, #f3c08a, #c27a3a 60%, #8a4f1e); box-shadow: 0 2px 6px rgba(0,0,0,.55); }

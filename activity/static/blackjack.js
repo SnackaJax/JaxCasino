@@ -47,7 +47,9 @@ let W = null, myId = null, balance = 0, room = { tables: [], players: [] };
 let T = null;              // the table being shown (after its animations)
 let S = null;              // the table state being animated right now (T once its animation is done)
 let ws = null, session = null, joinInfo = null, fatal = false, retry = 0, offset = 0;
-let minBet = 100, seatsWanted = 5;
+let minBet = 100, seatsWanted = 5, speedWanted = false;
+// the seat counts offered when opening a table: every one up to 8, then bigger steps
+const SEAT_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20];
 const srv = () => Date.now() + offset;
 
 // an amount shortened to at most 4 digits: 2.5k, 250k, 2.5M, 9.08M, 487.5M, 12.5B (never "1000M")
@@ -269,7 +271,10 @@ function tiers() {
 function setupForm() {
   const ok0 = tiers();
   if (!ok0.includes(minBet)) minBet = ok0[0];
-  $('seatPick').innerHTML = Array.from({ length: W.max_seats }, (_, k) => `<button data-n="${k + 1}">${k + 1}</button>`).join('');
+  $('seatPick').innerHTML = SEAT_CHOICES.filter((n) => n <= W.max_seats).map((n) => `<button data-n="${n}">${n}</button>`).join('');
+  $('modePick').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    speedWanted = b.dataset.speed === '1'; sfx.click(); renderForm();
+  }));
   $('seatPick').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     seatsWanted = Number(b.dataset.n); sfx.click(); renderForm();
   }));
@@ -282,7 +287,7 @@ function setupForm() {
   $('minDown').addEventListener('click', () => step(-1));
   $('createBtn').addEventListener('click', () => {
     unlock(); sfx.click();
-    send({ type: 'create', min_bet: minBet, max_players: seatsWanted });
+    send({ type: 'create', min_bet: minBet, max_players: seatsWanted, speed: speedWanted });
   });
   renderForm();
 }
@@ -302,6 +307,9 @@ function renderForm() {
   $('limitsHint').textContent = `Bets ${money(minBet)} – ${money(tableMax(minBet))}` + (minBet > balance ? ' · more than your balance' : '')
     + (atTop && next ? ` · ${money(next.min_bet)} tables open at a ${money(next.at)} balance` : '');
   $('seatPick').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.n) === seatsWanted));
+  $('modePick').querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.speed === '1') === speedWanted));
+  $('modeHint').textContent = speedWanted ? 'Everyone plays their hands at the same time: no waiting for the others.'
+    : 'Players take turns, from the dealer’s left.';
 }
 // The tables in the room list, kept by id: the list is updated in place (the room list comes again on every bet and
 // card at any table), so only a table that just opened fades in.
@@ -339,7 +347,7 @@ function renderRoom() {
     const live = t.phase !== 'betting';
     const full = t.seated >= t.max;
     return `<div class="tstatus ${live ? 'live' : ''}">${live ? `LIVE · round ${t.round}` : 'BETTING'}</div>
-      <div class="tname">${esc(t.name)}</div>
+      <div class="tname">${esc(t.name)}${t.speed ? '<span class="speed-tag">SPEED</span>' : ''}</div>
       <div class="tmeta">Bets <b>${money(t.min_bet)}</b> – <b>${money(t.max_bet)}</b> · ${t.seated}/${t.max} seats</div>
       <div class="tplayers">${esc(t.players.join(', '))}</div>
       <div class="tbtns"><button class="btn" data-watch="${t.id}">Watch</button>
@@ -373,7 +381,12 @@ function setupInfo() {
       <li>${W.decks}-deck shoe. The dealer stands on all 17s. A win pays 1:1, blackjack pays 3:2, a tie is a push (your
       bet comes back). When the dealer has blackjack, the round ends straight away.</li>
       <li>Anyone in the server can watch a table. A seat with no bet for a few rounds in a row is given up.</li>
-      <li>You can play more than one seat: tap <b>+ SEAT</b> on any empty one. With <b>⧉ All seats</b> on (it is
+      <li><b>Speed Blackjack</b> tables (the opener picks it): everyone plays their hands at the same time, so there's
+      no waiting for the others. At the other tables players take turns, from the dealer's left.</li>
+      <li>Tables have up to ${W.max_seats} seats. When they don't all fit on your screen, the table turns to the action
+      (your seat, or whoever is playing). The strip underneath shows every seat: tap it, or drag the table, to look
+      around.</li>
+      <li>You can play up to ${W.max_each} seats: tap <b>+ SEAT</b> on any empty one. With <b>⧉ All seats</b> on (it is
       until you switch it off), every chip goes on all your seats at once; switch it off and tap one of your seats to
       put your chips there. <b>Clear</b>, <b>Rebet</b>, <b>×2</b> and <b>Deal</b> work on all your seats; × on a
       seat leaves just that one.</li>
@@ -440,12 +453,9 @@ function setCard(el, c, up) {
 // felt. If the seats don't fit side by side, everything gets smaller.
 const G = { cw: 56, R: 28, sw: 120, chip: 26, seats: [], cx: 0, dealerY: 60, shoe: [0, 0], tray: [0, 0], rack: [0, 0], compact: false };
 
-function layout(st = T) {
-  if (!st || !spotEls.length) return;
-  const w = area.clientWidth, h = area.clientHeight;
-  if (!w || !h) return;
-  const n = st.max;
-  const plateHs = plateHeights();
+// Tries n seats in a table area of w × h: from the biggest cards down, until the seats fit side by side (or the cards
+// are as small as they go). `even` spreads them evenly along the curve, as a turning table always does (see below).
+function fitSeats(n, w, h, plateHs, even) {
   let cw = clamp(Math.min(w / Math.min(n * 2.05 + 1.6, 5.2), h / 5.6), 22, 74);
   let best = null;
   for (let pass = 0; pass < 30; pass++) {
@@ -461,7 +471,7 @@ function layout(st = T) {
     const rackH = cw * 0.42 + 11;
     const dealerY = rackH + 8 + cardH / 2;
     const dealerBottom = dealerY + cardH / 2;
-    const ry = h - 6 - plateH - R - 6;            // the lowest circle centre (the middle seat)
+    const ry = h - 6 - MEDAL_ROOM - plateH - R - 6;   // the lowest circle centre (the middle seat)
     const rx = Math.max(10, frx - sw / 2 + 2);
     const need = R + 8 + handH + 18;               // a seat's cards and total, above its circle
     let a0 = Math.max(0.3, Math.asin(clamp(need / Math.max(1, ry), 0, 1)));
@@ -496,22 +506,50 @@ function layout(st = T) {
       if (!i) return false;
       const [x0, y0] = seats[i - 1], [x1, y1] = p;
       const apartX = Math.abs(x1 - x0) >= sw + 4;
-      const apartY = y1 >= y0 ? y1 - need >= y0 + R + 8 + plateH : y0 - need >= y1 + R + 8 + plateH;
+      const below = R + 8 + plateH + MEDAL_ROOM;   // a seat's circle, plate and the medal hanging under it
+      const apartY = y1 >= y0 ? y1 - need >= y0 + below : y0 - need >= y1 + below;
       return !apartX && !apartY;
     });
     const midTop = ry - need;
-    let seats = byAngle();
-    if (clashes(seats)) seats = byLength();
+    let seats = even ? byLength() : byAngle();
+    if (!even && clashes(seats)) seats = byLength();
     const fits = !clashes(seats) && midTop >= dealerBottom + 8;
     best = { w, h, cw, R, sw, rail, cx, frx, feltL, feltH, dealerY, dealerBottom, rise, seats, midTop, plateH,
-      chip: Math.round(clamp(R * 0.95, 14, 40)), compact: plateSize(sw) !== 'normal' };
+      chip: Math.round(clamp(R * 0.95, 14, 40)), compact: plateSize(sw) !== 'normal', fits, a0, rx, ry };
     if (!fits && cw > 22.5) { cw = Math.max(22, cw * 0.94); continue; }
     break;
   }
+  return best;
+}
+
+function layout(st = T) {
+  if (!st || !spotEls.length) return;
+  const w = area.clientWidth, h = area.clientHeight;
+  if (!w || !h) return;
+  const n = st.max;
+  const plateHs = plateHeights();
+  // all the seats side by side when they fit (up to CAM_MAX), else as many as fit, on a turning table
+  let best = fitSeats(n, w, h, plateHs, false), k = n;
+  if (n >= TURN_FROM && (n > CAM_MAX || !best.fits)) {
+    for (let m = Math.min(n - 1, CAM_MAX); m >= 3; m--) {
+      const b = fitSeats(m, w, h - STRIP_H, plateHs, true);
+      if (b.fits || m === 3) { best = b; k = m; break; }
+    }
+  }
   // the layout that fits (or, on a screen too small for everything, the last and smallest try)
-  Object.assign(G, best);
+  Object.assign(G, best, { h, n, k });
+  G.curve = k < n ? railCurve() : null;
+  area.classList.toggle('turning', !!G.curve);
+  $('seatStrip').classList.toggle('hidden', !G.curve);
+  if (G.curve) {
+    G.stripW = $('ssDots').clientWidth;
+    if (CAM.table !== st.id) { CAM.table = st.id; CAM.goalSeat = null; CAM.peek = null; }
+    CAM.goalSeat = camWanted(st);
+    CAM.off = CAM.goal = camAlign(CAM.goalSeat);
+  }
+  camSeats();
   const { cx, frx, feltL, feltH, rail, R, sw } = G;
-  cw = G.cw;
+  const cw = G.cw;
   area.style.setProperty('--card-w', `${cw.toFixed(1)}px`);
   area.style.setProperty('--rail-w', `${rail.toFixed(1)}px`);
   setPlateSize(plateSize(sw));
@@ -522,7 +560,8 @@ function layout(st = T) {
   rack.style.setProperty('--rk', `${Math.round(cw * 0.36)}px`);
   G.rack = [cx, cw * 0.25 + 6];
   // the shoe and the tray sit between the dealer's cards and the end seats (clear of those seats' cards)
-  const ends = G.seats.length > 1 ? G.seats[0][0] - cx - G.sw / 2 - cw * 0.8 : frx;
+  const first = G.curve ? arcPoint(0) : G.seats[0];
+  const ends = G.n > 1 ? first[0] - cx - G.sw / 2 - cw * 0.8 : frx;
   const side = Math.max(cw * 2.4, Math.min(frx * 0.66, ends));
   G.shoe = [cx + side, cw * 0.95 + 4];
   G.tray = [cx - side, cw * 0.9 + 4];
@@ -557,8 +596,9 @@ function layout(st = T) {
   else Object.assign(badge.style, { left: `${G.tray[0]}px`, top: `${G.tray[1] + cw * 0.9 + nbH}px` });
   Object.assign($('centerMsg').style, { left: `${cx}px`, top: `${Math.min(G.msgY, G.midTop - 6)}px` });
   // the seats
-  st.seats.forEach((s, i) => placeSpot(i));
   for (let i = 0; i < spotEls.length; i++) placeSpot(i);
+  renderStrip(st);
+  placeStrip();
   renderCards(st, { instant: true });
 }
 function placeSpot(i) {
@@ -566,7 +606,7 @@ function placeSpot(i) {
   if (!e || !G.seats[i]) return;
   const [x, y] = G.seats[i];
   const { R, sw, chip } = G;
-  e.root.style.left = `${x}px`; e.root.style.top = `${y}px`;
+  moveSpot(i);
   e.circle.style.setProperty('--cr', `${(2 * R).toFixed(1)}px`);
   e.stack.style.setProperty('--chip', `${chip}px`);
   e.stack.style.top = `${-R * 0.12}px`;
@@ -610,6 +650,213 @@ const resizer = new ResizeObserver(() => {
 });
 resizer.observe(area);
 if (document.fonts) document.fonts.ready.then(() => layout());
+
+// ------------------------------------------------------------------ the turning table (big tables)
+// A table with more seats than fit side by side shows a window of G.k of them along the rail; the others wait past
+// the ends of the rail, out of sight. Like a camera going round the table, the window turns smoothly to the action:
+// your seat, or (in seat order) whoever is playing. The dealer always stays in view. A strip under the table shows
+// every seat; tap one, or drag the table, to look around for a moment.
+const CAM_MAX = 12;        // seats side by side at most; a bigger table always turns
+const TURN_FROM = 9;       // a table with fewer seats never turns (it shrinks to fit, as it always did)
+const MEDAL_ROOM = 10;     // under each name plate, for the winstreak medal that hangs from it
+const STRIP_H = 24;        // room for the seat strip under a turning table
+const PEEK_MS = 3500;      // looking around lasts this long, then the table turns back to the action
+const CAM = { off: 0, goal: 0, goalSeat: null, peek: null, peekUntil: 0, raf: 0, moving: false, dragging: false, table: null };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// the curve the seats slide along: the table's ellipse, measured by length; L0..L1 is the part in view
+function railCurve() {
+  const { cx, rx, ry, a0 } = G, N = 300, pts = [], len = [0];
+  for (let j = 0; j <= N; j++) {
+    const a = 0.02 + (j * (Math.PI - 0.04)) / N;
+    pts.push([cx + rx * Math.cos(a), ry * Math.sin(a)]);
+    if (j) len.push(len[j - 1] + Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]));
+  }
+  const lenAt = (a) => len[clamp(Math.round(((a - 0.02) / (Math.PI - 0.04)) * N), 0, N)];
+  return { pts, len, N, L0: lenAt(a0), L1: lenAt(Math.PI - a0) };
+}
+// a point on the rail: u = 0 is the first seat in view (right), 1 the last (left); past those, on round to the top
+function arcPoint(u) {
+  const { pts, len, N, L0, L1 } = G.curve;
+  const want = L0 + u * (L1 - L0);
+  if (want <= 0) return pts[0];
+  if (want >= len[N]) return pts[N];
+  let lo = 0, hi = N;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (len[m] < want) lo = m; else hi = m; }
+  const f = (want - len[lo]) / ((len[hi] - len[lo]) || 1);
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * f, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * f];
+}
+// CAM.off is the seat (fractional while turning) in the middle of the window; at rest the window starts on a seat
+const camAlign = (seat) => { const half = (G.k - 1) / 2; return clamp(Math.round(seat - half), 0, G.n - G.k) + half; };
+const camClamp = (o) => clamp(o, (G.k - 1) / 2, G.n - 1 - (G.k - 1) / 2);
+// how visible each seat is (1 in view, 0 out of sight, in between while sliding out), and where it is
+function camSeats() {
+  const n = G.n || 0;
+  G.vis = Array(n).fill(1);
+  if (!G.curve) return;
+  const k = G.k;
+  CAM.off = camClamp(CAM.off);
+  G.seats = Array.from({ length: n }, (_, i) => {
+    const u = (i - CAM.off) / (k - 1) + 0.5;
+    G.vis[i] = clamp(1 - (Math.max(0, -u, u - 1) * (k - 1)) / 0.45, 0, 1);
+    return arcPoint(u);
+  });
+}
+const visOf = (i) => (G.vis && G.vis[i] !== undefined ? G.vis[i] : 1);
+const seen = (i) => visOf(i) > 0.5;
+// the hands being played: one in seat order, everyone's at once at a Speed Blackjack table
+const turnsOf = (st) => (st.turns && st.turns.length ? st.turns : st.turn ? [{ ...st.turn, deadline: st.deadline }] : []);
+// where the table should look: your turn, else (in seat order) whoever is playing, else your seat; someone watching a
+// Speed Blackjack table follows the last thing that happened
+function camWanted(st) {
+  const mine = st.mine || [];
+  const turns = turnsOf(st);
+  if (st.phase === 'playing') {
+    if (st.turn && mine.includes(st.turn.seat)) return st.turn.seat;
+    if (!st.speed && turns.length) return turns[0].seat;
+    if (st.speed && !mine.length && st.event && st.event.seat >= 0) return st.event.seat;
+  }
+  if (st.you >= 0) return st.you;
+  if (mine.length) return mine[0];
+  return CAM.goalSeat !== null ? CAM.goalSeat : (st.max - 1) / 2;
+}
+function camAim(st) {
+  if (!G.curve || !st) return;
+  CAM.goalSeat = camWanted(st);
+  const g = camAlign(CAM.goalSeat);
+  if (g !== CAM.goal) { CAM.goal = g; camKick(); }
+}
+function camPeek(seat) {
+  if (!G.curve) return;
+  CAM.peek = camAlign(seat); CAM.peekUntil = performance.now() + PEEK_MS;
+  camKick();
+}
+function camKick() { if (!CAM.raf) CAM.raf = requestAnimationFrame(camFrame); }
+function camFrame() {
+  CAM.raf = 0;
+  if (!G.curve) { CAM.moving = false; area.classList.remove('cam-moving'); return; }
+  const peeking = CAM.peek !== null && performance.now() < CAM.peekUntil;
+  if (!peeking && !CAM.dragging) CAM.peek = null;
+  if (!CAM.dragging) {
+    const goal = camClamp(peeking ? CAM.peek : CAM.goal), d = goal - CAM.off;
+    if (Math.abs(d) < 0.003) {
+      if (CAM.moving) { CAM.off = goal; reflow(); CAM.moving = false; area.classList.remove('cam-moving'); }
+      if (peeking) CAM.raf = requestAnimationFrame(camFrame);
+      return;
+    }
+    // a glide that speeds up when it has further to go
+    CAM.off = reduceMotion ? goal : CAM.off + d * Math.min(1, 0.11 + Math.abs(d) * 0.015);
+  }
+  if (!CAM.moving) { CAM.moving = true; area.classList.add('cam-moving'); }
+  reflow();
+  CAM.raf = requestAnimationFrame(camFrame);
+}
+// everything that belongs to a seat moves with it (no transitions while the table turns)
+let lastCardOpts = {};
+function reflow() {
+  camSeats();
+  for (let i = 0; i < spotEls.length; i++) moveSpot(i);
+  const st = S || T;
+  if (st) {
+    for (const p of cardSpots(st)) { const el = cardEls.get(p.key); if (el) placeCard(el, p); }
+    renderBadges(st, lastCardOpts);
+  }
+  placeStrip();
+}
+function moveSpot(i) {
+  const e = spotEls[i];
+  if (!e || !G.seats[i]) return;
+  const [x, y] = G.seats[i], v = visOf(i);
+  put(e.root, 'transform', `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`);
+  put(e.root, 'opacity', v < 1 ? v.toFixed(2) : '');
+  if (e.root.classList.contains('offcam') !== (v < 0.5)) e.root.classList.toggle('offcam', v < 0.5);
+}
+// the seat strip: a block per seat, coloured by how it's doing, with a frame round the seats in view
+let stripDots = [];
+function buildStrip(st) {
+  $('ssDots').innerHTML = '<div class="ss-win" id="ssWin"></div>'
+    + Array.from({ length: st.max }, (_, i) => `<button class="d" data-i="${i}" aria-label="Seat ${i + 1}"></button>`).join('');
+  stripDots = [...$('ssDots').querySelectorAll('.d')];
+}
+function seatState(st, s, i, turnSeats) {
+  if (!s) return 'empty';
+  if (st.phase === 'betting') return s.bet ? 'bet' : 'idle';
+  if (!s.hands.length) return 'idle';
+  if (st.phase === 'settle') { const net = s.won - s.staked; return net > 0 ? 'win' : net < 0 ? 'lose' : 'push'; }
+  if (turnSeats.has(i)) return 'play';
+  if (s.hands.every((h) => h.result === 'bust')) return 'lose';
+  return s.hands.every((h) => h.done) ? 'done' : 'wait';
+}
+function renderStrip(st) {
+  if (!G.curve || !st || stripDots.length !== st.max) return;
+  const turnSeats = new Set(turnsOf(st).map((t) => t.seat));
+  const mine = st.mine || [];
+  stripDots.forEach((d, i) => {
+    const s = st.seats[i];
+    const cls = `d ${seatState(st, s, i, turnSeats)}${mine.includes(i) ? ' me' : ''}`;
+    if (d.className !== cls) d.className = cls;
+    const label = `Seat ${i + 1}${s ? `: ${s.name}` : ': free'}`;
+    if (d.title !== label) { d.title = label; d.setAttribute('aria-label', label); }
+  });
+}
+function placeStrip() {
+  if (!G.curve || !stripDots.length) return;
+  const n = G.n, k = G.k, W = G.stripW || 0, gap = 2, dw = (W - gap * (n - 1)) / n;
+  const lo = CAM.off - (k - 1) / 2;          // the first seat in view (the rightmost)
+  const width = k * dw + (k - 1) * gap + 6;
+  const win = $('ssWin');
+  put(win, 'width', `${width.toFixed(1)}px`);
+  put(win, 'transform', `translateX(${(W - lo * (dw + gap) - width + 3).toFixed(1)}px)`);
+  // how many seats are out of sight on each side; gold when someone over there is playing
+  const st = S || T;
+  const turnSeats = new Set(st ? turnsOf(st).map((t) => t.seat) : []);
+  let left = 0, right = 0, hotL = false, hotR = false;
+  for (let i = 0; i < n; i++) {
+    if (seen(i)) continue;
+    if (i < CAM.off) { right++; hotR = hotR || turnSeats.has(i); } else { left++; hotL = hotL || turnSeats.has(i); }
+  }
+  for (const [id, c, hot, text] of [['ssLeft', left, hotL, `◂ ${left}`], ['ssRight', right, hotR, `${right} ▸`]]) {
+    const el = $(id);
+    const t = c ? text : '';
+    if (el.textContent !== t) el.textContent = t;
+    el.classList.toggle('hot', hot);
+  }
+}
+$('ssDots').addEventListener('click', (e) => {
+  const b = e.target.closest('.d');
+  if (!b) return;
+  sfx.click();
+  camPeek(Number(b.dataset.i));
+});
+for (const [id, dir] of [['ssLeft', 1], ['ssRight', -1]]) {
+  $(id).addEventListener('click', () => { if (G.curve) { sfx.click(); camPeek(CAM.off + dir * (G.k - 1)); } });
+}
+// dragging the table sideways turns it by hand (a tap still works: only a move of 10px or more is a drag)
+let drag = null, dragEnded = 0;
+area.addEventListener('pointerdown', (e) => {
+  if (!G.curve || e.button > 0 || e.target.closest('button, .bubble, .seat-strip')) return;
+  drag = { x: e.clientX, off: CAM.off, id: e.pointerId, moved: false };
+});
+area.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved) {
+    if (Math.abs(dx) < 10) return;
+    drag.moved = true; CAM.dragging = true;
+    try { area.setPointerCapture(e.pointerId); } catch (err) { /* already released */ }
+  }
+  const slot = Math.max(30, ((G.curve.L1 - G.curve.L0) / Math.max(1, G.k - 1)) * 0.6);
+  CAM.off = camClamp(drag.off + dx / slot);
+  camKick();
+});
+const endDrag = () => {
+  if (!drag) return;
+  if (drag.moved) { CAM.dragging = false; dragEnded = performance.now(); camPeek(CAM.off); }
+  drag = null;
+};
+area.addEventListener('pointerup', endDrag);
+area.addEventListener('pointercancel', endDrag);
+// the tap that ends a drag isn't a tap on a seat
+area.addEventListener('click', (e) => { if (performance.now() - dragEnded < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
 
 // Where each hand of a seat goes: split hands side by side, smaller cards the more hands there are. From RAIL_FROM
 // hands on (a seat can split up to 10) side by side gets too small, so only the hand in focus is laid out, and every
@@ -673,7 +920,8 @@ function focusOf(st, si) {
   if (k < RAIL_FROM) return 0;
   const p = peeks.get(si);
   if (p && p.hand < k) return p.hand;
-  if (st.turn && st.turn.seat === si) return st.turn.hand;
+  const t = turnsOf(st).find((x) => x.seat === si);
+  if (t) return t.hand;
   const j = s.hands.findIndex((h) => !h.done);
   return j >= 0 ? j : k - 1;
 }
@@ -733,15 +981,17 @@ const popEl = (el) => el.animate([{ scale: 1 }, { scale: 1.35, offset: 0.4 }, { 
 function placeCard(el, p) {
   el._p = p;
   put(el, 'transform', at(p.x, p.y, p.rot));
+  put(el, '--vis', p.seat >= 0 ? visOf(p.seat).toFixed(2) : '1');
   put(el, '--w', `${p.w.toFixed(1)}px`);
   put(el, 'zIndex', String(p.i + 1));
 }
 // puts every card where it belongs. New cards appear in place, or (in `hidden`) stay invisible until flyIn().
 function renderCards(st, opts = {}) {
   if (!st) return;
+  lastCardOpts = opts;
   const spots = cardSpots(st);
   const keep = new Set();
-  const turn = st.turn;
+  const playingNow = new Set(turnsOf(st).map((t) => `${t.seat}:${t.hand}`));
   for (const p of spots) {
     keep.add(p.key);
     let el = cardEls.get(p.key);
@@ -756,7 +1006,7 @@ function renderCards(st, opts = {}) {
     else setCard(el, p.card, false);
     const seat = p.seat >= 0 ? st.seats[p.seat] : null;
     const hand = seat ? seat.hands[p.hand] : null;
-    el.classList.toggle('turn', !!(turn && hand && turn.seat === p.seat && turn.hand === p.hand));
+    el.classList.toggle('turn', !!(hand && playingNow.has(`${p.seat}:${p.hand}`)));
     const res = hand && hand.result;
     el.classList.toggle('dim', st.phase === 'settle' && (res === 'lose' || res === 'bust') || res === 'bust');
     el.classList.toggle('win', st.phase === 'settle' && (res === 'win' || res === 'blackjack'));
@@ -780,7 +1030,7 @@ function renderBadges(st, opts = {}) {
       if (g.chip) {   // this seat has a rail: every hand's total on it, coloured by how the hand stands
         const c = g.chip, hid = hiddenHand(si, j);
         const res = h.result && (st.phase === 'settle' || h.result === 'bust' || h.result === 'blackjack') && !opts.noStamps ? h.result : '';
-        rails.set(`c:${si}:${j}`, { x: c.x, y: c.y, text: hid || !h.cards.length ? '·' : h.result === 'blackjack' ? 'BJ' : String(h.total),
+        rails.set(`c:${si}:${j}`, { v: visOf(si), x: c.x, y: c.y, text: hid || !h.cards.length ? '·' : h.result === 'blackjack' ? 'BJ' : String(h.total),
           cls: (j === focus ? 'on' : '') + (res ? ` ${res}` : h.total > 21 && !hid ? ' bust' : h.done ? ' done' : '')
             + (h.pre && st.phase === 'playing' && !h.done ? ` pre-${h.pre}` : ''), w: c.w, h: c.h });
       }
@@ -790,17 +1040,17 @@ function renderBadges(st, opts = {}) {
         // right of the hand, or left of it where that would run off the felt
         const y = g.baseY + g.cwS * 0.45, off = g.cwS * (0.5 + (m - 1) * 0.15) + 20;
         const x = g.hx + off + 18 > G.cx + feltHalf(y) - 6 ? g.hx - g.cwS * (0.5 + (m - 1) * 0.15) - 20 : g.hx + off;
-        rails.set(`n:${si}`, { x, y, text: `${j + 1}/${s.hands.length}`, cls: 'tag' });
+        rails.set(`n:${si}`, { v: visOf(si), x, y, text: `${j + 1}/${s.hands.length}`, cls: 'tag' });
       }
       const topY = g.baseY - (m - 1) * rise - g.cwS * 0.7 - 10;
       const bj = h.result === 'blackjack';
-      want.set(`t:${si}:${j}`, { x: g.hx, y: topY, text: bj ? 'BJ' : h.soft ? `${h.total - 10}/${h.total}` : String(h.total),
+      want.set(`t:${si}:${j}`, { v: visOf(si), x: g.hx, y: topY, text: bj ? 'BJ' : h.soft ? `${h.total - 10}/${h.total}` : String(h.total),
         cls: (bj ? 'bj' : h.total > 21 ? 'bust' : h.total === 21 ? 'n21' : '')
           + (h.pre && st.phase === 'playing' && !h.done ? ` pre-${h.pre}` : '') });
       const showRes = h.result && (st.phase === 'settle' || h.result === 'bust' || h.result === 'blackjack') && !opts.noStamps;
       if (showRes) {
         const label = { blackjack: 'BLACKJACK', win: h.payout ? `WIN` : 'WIN', push: 'PUSH', lose: 'LOSE', bust: 'BUST' }[h.result];
-        stamps.set(`r:${si}:${j}`, { x: g.hx, y: g.baseY - (m - 1) * rise / 2, text: label, cls: h.result });
+        stamps.set(`r:${si}:${j}`, { v: visOf(si), x: g.hx, y: g.baseY - (m - 1) * rise / 2, text: label, cls: h.result });
       }
     });
   });
@@ -819,6 +1069,7 @@ function renderBadges(st, opts = {}) {
       if (el.className !== className) el.className = className;
       if (fresh) { el.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = ''; })); }
       put(el, 'transform', at(b.x, b.y, cls === 'stamp' ? -12 : 0));
+      put(el, '--vis', b.v === undefined ? '1' : b.v.toFixed(2));
     }
   };
   sync(totalEls, want, 'total');
@@ -898,6 +1149,7 @@ function buildTable(st) {
     return e;
   });
   stackShown.length = st.max;
+  buildStrip(st);
   layout(st);
 }
 
@@ -961,6 +1213,7 @@ function renderStatic(st, opts = {}) {
   if (key !== layoutKey) buildTable(st);
   const mine = st.mine || [];
   const more = mine.length < ((W && W.max_each) || 1);
+  const turnSeats = new Set(turnsOf(st).map((t) => t.seat));
   st.seats.forEach((s, i) => {
     const e = spotEls[i];
     if (!e) return;
@@ -979,7 +1232,7 @@ function renderStatic(st, opts = {}) {
     const name = s.name + (mine.includes(i) ? ' (you)' : '');
     if (e.nm.textContent !== name) e.nm.textContent = name;
     setStreak(e.streak, s.streak || 0);
-    const turn = st.turn && st.turn.seat === i;
+    const turn = turnSeats.has(i);
     e.root.classList.toggle('mine', mine.includes(i));
     // the seat(s) your chips go to: all of them while copying bets, else the one in focus
     const allSeats = copying(st) && st.phase === 'betting';
@@ -1012,6 +1265,8 @@ function renderStatic(st, opts = {}) {
   });
   area.classList.toggle('double', !!st.double);
   $('neonBadge').classList.toggle('hidden', !st.double);
+  camAim(st);
+  renderStrip(st);
   renderCards(st, opts);
   // the discard tray fills up as the shoe empties
   $('trayCards').style.height = `${clamp((1 - st.shoe / st.shoe_size) * 140, 0, 82)}%`;
@@ -1036,7 +1291,7 @@ function renderSide(st) {
   $('crumb').textContent = `${st.name} · bets ${money(st.min_bet)}–${money(st.max_bet)}`;
   const me = st.you >= 0 ? st.seats[st.you] : null;
   const seated = st.seats.filter(Boolean).length;
-  $('tableInfo').innerHTML = `<b>${esc(st.name)}</b><br>Bets ${money(st.min_bet)} – ${money(st.max_bet)}<br>
+  $('tableInfo').innerHTML = `<b>${esc(st.name)}</b>${st.speed ? '<span class="speed-tag">SPEED</span>' : ''}<br>Bets ${money(st.min_bet)} – ${money(st.max_bet)}<br>
     ${seated}/${st.max} seats · ${st.round ? `round #${st.round}` : 'no rounds yet'}
     ${me ? '' : '<br>You are watching'}
     ${st.double ? '<span class="neon-line neon-word">2× SIDE BETS · paid double</span>' : ''}`;
@@ -1125,7 +1380,12 @@ function renderControls(st) {
     $('backBtn').classList.toggle('hidden', !!me);
     let text = '';
     const turnSeat = st.turn ? st.seats[st.turn.seat] : null;
+    const playingNow = turnsOf(st).length;
     if (st.phase === 'playing' && turnSeat) text = turnSeat.id === myId ? '' : `${turnSeat.name} is playing…`;
+    else if (st.phase === 'playing' && st.speed && playingNow) {
+      text = me ? `Waiting for ${playingNow === 1 ? 'one more player' : `${playingNow} more players`}…`
+        : `${playingNow === 1 ? 'One player is' : `${playingNow} players are`} playing…`;
+    }
     else if (st.phase === 'dealing') text = 'Dealing…';
     else if (st.phase === 'dealer') text = "Dealer's turn…";
     else if (st.phase === 'settle') text = 'Paying out…';
@@ -1329,7 +1589,7 @@ function showChat(m) {
   logChat(m, text);
   const old = bubbles.get(m.from);
   if (old) old.remove();
-  const seated = m.seat >= 0 && G.seats[m.seat] && T.seats[m.seat];
+  const seated = m.seat >= 0 && G.seats[m.seat] && T.seats[m.seat] && seen(m.seat);
   const mine = m.from === myId;
   const el = document.createElement('div');
   el.className = `bubble${typed ? ' typed' : m.id < W.emotes.length ? ' emote' : ''}${mine ? ' mine' : ''}${seated ? '' : ' loose'}`;
@@ -1392,7 +1652,10 @@ async function showState(st) {
   } catch (e) { console.error(e); }
   T = st;
   renderStatic(st);
-  if (st.event && st.event.kind === 'turn' && st.turn && st.turn.seat === st.you) sfx.yourTurn();
+  const ev = st.event || {};
+  const own = st.turn && st.turn.seat === st.you ? st.turn : null;
+  const isOwn = (t) => own && t.seat === own.seat && t.hand === own.hand;
+  if ((ev.kind === 'turn' && isOwn(ev)) || (ev.kind === 'turns' && (ev.turns || []).some(isOwn))) sfx.yourTurn();
 }
 
 // positions within the table area
@@ -1412,6 +1675,7 @@ function flyEl(el, from, to, ms, { arc = 0, s0 = 1, s1 = 1, o0 = 1, o1 = 1, rot 
 const plateOf = (i) => [G.seats[i][0], G.seats[i][1] + G.R + 6 + G.plateH / 2];
 const circleOf = (i) => [G.seats[i][0], G.seats[i][1] - G.R * 0.12];
 function float(i, text, cls = '') {
+  if (!seen(i)) return;
   const f = document.createElement('div');
   f.className = `won-float ${cls}`;
   f.textContent = text;
@@ -1428,6 +1692,7 @@ function banner(text, cls = '') {
 }
 // a shower of gold coins from the dealer's rack to a player (your own wins)
 function coinShower(i, n) {
+  if (!seen(i)) return;
   const [tx, ty] = plateOf(i);
   const [fx, fy] = G.rack;
   for (let k = 0; k < n; k++) {
@@ -1444,8 +1709,11 @@ function coinShower(i, n) {
 }
 function pulseRack() { const r = $('rack'); r.classList.remove('bump'); void r.offsetWidth; r.classList.add('bump'); }
 
+const SEAT_ANIMS = new Set(['bet', 'unbet', 'card', 'double', 'split', 'stand']);
 async function animate(prev, st) {
   const ev = st.event || {};
+  // something at a seat out of sight on a turning table: no need to wait for it
+  if (G.curve && SEAT_ANIMS.has(ev.kind) && ev.seat >= 0 && !seen(ev.seat)) return undefined;
   switch (ev.kind) {
     case 'bet': return animBet(prev, st, ev);
     case 'unbet': return animUnbet(prev, st, ev);
@@ -1533,7 +1801,7 @@ async function animSide(prev, st, ev) {
   } else if (speech.length) say(speech.join(' '));
   // the tags over the side circles: what it was, and what it paid
   for (const r of results) {
-    if (!spotEls[r.seat]) continue;
+    if (!spotEls[r.seat] || !seen(r.seat)) continue;
     const [x, y] = sideOf(r.seat, r.bet);
     const f = document.createElement('div');
     f.className = `side-tag ${r.win ? 'win' : 'lose'}${r.win && r.double ? ' double' : ''}`;
@@ -1622,9 +1890,10 @@ async function animDeal(prev, st) {
   const fresh = newCards(st);
   renderStatic(st, { hidden: new Set(fresh) });
   const flights = [];
+  const gap = Math.max(60, Math.round((st.deal_each || 0.28) * 1000) - 20);
   for (const k of fresh) {
     flights.push(flyIn(k));
-    await sleep(260);
+    await sleep(gap);
   }
   await Promise.all(flights);
   await sleep(150);
@@ -1868,28 +2137,35 @@ function setMsg(html) {
 function timerLoop() {
   const { bar, fill } = timerEls;
   const T = S;   // the timers follow the state on screen, even while it's still animating
-  let frac = -1, ringSeat = -1;
-  if (T && T.deadline && (T.phase === 'betting' || T.phase === 'playing')) {
+  let frac = -1;
+  const rings = new Map();
+  const tickDown = (left) => {
+    if (left < 5000 && left > 0) { const sec = Math.ceil(left / 1000); if (sec !== lastTick) { lastTick = sec; sfx.tick(); } }
+  };
+  if (T && T.phase === 'betting' && T.deadline) {
     const left = Math.max(0, T.deadline - srv());
-    const total = (T.phase === 'betting' ? T.bet_time : T.turn_time) * 1000;
-    frac = clamp(left / total, 0, 1);
-    if (T.phase === 'playing' && T.turn) ringSeat = T.turn.seat;
-    const mineTurn = T.phase === 'playing' && T.turn && T.turn.seat === T.you;
-    if ((mineTurn || (T.phase === 'betting' && T.you >= 0)) && left < 5000 && left > 0) {
-      const sec = Math.ceil(left / 1000);
-      if (sec !== lastTick) { lastTick = sec; sfx.tick(); }
+    frac = clamp(left / (T.bet_time * 1000), 0, 1);
+    if (T.you >= 0) tickDown(left);
+    setMsg(`PLACE YOUR BETS<span class="count">${Math.ceil(left / 1000)}</span>`);
+  } else if (T && T.phase === 'playing') {
+    for (const t of turnsOf(T)) {
+      if (t.deadline) rings.set(t.seat, clamp(Math.max(0, t.deadline - srv()) / (T.turn_time * 1000), 0, 1));
     }
-    if (T.phase === 'betting') setMsg(`PLACE YOUR BETS<span class="count">${Math.ceil(left / 1000)}</span>`);
+    if (T.turn && T.turn.seat === T.you && T.deadline) {   // your turn: the bar over the buttons runs down too
+      const left = Math.max(0, T.deadline - srv());
+      frac = clamp(left / (T.turn_time * 1000), 0, 1);
+      tickDown(left);
+    }
   }
   if (T && T.phase === 'betting' && !T.deadline) {
     setMsg(T.you >= 0 ? 'PLACE YOUR BETS' : T.seats.some(Boolean) ? 'WAITING FOR BETS' : 'TAKE A SEAT');
   } else if (!T || T.phase !== 'betting') setMsg(null);
-  const showBar = !!(frac >= 0 && T && (T.phase === 'betting' ? T.you >= 0 : T.turn && T.turn.seat === T.you));
+  const showBar = !!(frac >= 0 && T && (T.phase !== 'betting' || T.you >= 0));
   if (bar._shown !== showBar) { bar._shown = showBar; bar.classList.toggle('hidden', !showBar); }
   if (showBar) put(fill, 'transform', `scaleX(${frac.toFixed(3)})`);
-  // the ring of the player to act runs down (in 240 small steps over the turn, not a style write every frame)
-  spotEls.forEach((e, i) => put(e.ring, '--t', i === ringSeat ? (Math.round(frac * 240) / 240).toFixed(3) : '0'));
-  requestAnimationFrame(timerLoop);
+  // the ring of each player to act runs down (in 240 small steps over the turn, not a style write every frame)
+  spotEls.forEach((e, i) => put(e.ring, '--t', rings.has(i) ? (Math.round(rings.get(i) * 240) / 240).toFixed(3) : '0'));
+requestAnimationFrame(timerLoop);
 }
 requestAnimationFrame(timerLoop);
 

@@ -16,23 +16,27 @@ as usual (stake and winnings) and then that whole amount is doubled, so 100 on a
 from the next deal: a round that's already dealt keeps the payout it was dealt with.
 
 Every server has one blackjack room; anyone in it (from any voice call or text channel) sees its tables, can watch
-one, open a new one (minimum bet and 1-7 seats) or sit down. There is no buy-in: every round each seated player
+one, open a new one (minimum bet, 1-20 seats, and how the turns go) or sit down. There is no buy-in: every round each seated player
 bets straight from their balance, held in escrow (game "blackjack") until the round is paid, so a bot restart
 mid-round refunds it.
 
 A round: betting (the countdown starts with the first bet, and the cards come out early once everyone seated has
 pressed Deal) -> "no more bets" -> the deal -> side bets paid -> each player's turn, from the dealer's left -> the dealer turns over the hole card and
 draws to 17 -> payouts -> the cards are cleared and betting opens again.
+At a Speed Blackjack table (picked when it's opened) everyone plays at once instead: after the deal every player plays
+their own hands, each on their own turn timer, and the dealer goes once every hand is done. Each card still comes off
+the shoe when its player acts, so the odds are the same.
 
 Websocket /ws/blackjack. The page sends:
   {"type": "join", "session", "instance_id", "guild_id"}     first message
-  {"type": "create", "min_bet": int, "max_players": int}    open a table and sit at it
+  {"type": "create", "min_bet": int, "max_players": int, "speed"?: bool}   open a table and sit at it
   {"type": "watch", "table": id | null}                     look at a table (or back to the room list)
   {"type": "sit", "seat": int | null} / {"type": "leave", "seat"?} / {"type": "stay"}   at the table you're watching
   {"type": "bet", "amount": int, "spot": "main"|"pp"|"t3", "seat"?} / "clear" / "rebet" / "double_bet" / "ready"
 A player can sit at any number of the free seats of a table, each with its own bets and hands. "seat" picks which of
 their seats a message is for; without it, "bet" goes to their first seat and the others are for all their seats.
-  {"type": "act", "action": "hit"|"stand"|"double"|"split"}                         on your turn
+  {"type": "act", "action": "hit"|"stand"|"double"|"split"}                         on your turn (a player has one
+       hand to play at a time, also at a Speed Blackjack table)
   {"type": "pre", "seat": int, "hand": int, "action": "hit"|"stand"|""}   before your turn: the action that hand
        takes as soon as its turn comes ("" takes it back); used once, then that hand is yours to play again
   {"type": "chat", "id": int}                               a quick chat (an emote or a phrase from QUICK_CHATS)
@@ -74,8 +78,8 @@ MAX_TIMEOUTS = 2              # turns timed out in a row before a player is take
 SIT_OUT_LIMIT = 5             # rounds in a row without a bet before a player is taken off the table
 OFFLINE_GRACE = 60            # seconds a player who closed the Activity keeps an empty seat (no bet) between rounds
 MAX_TABLES = 8                # per server
-MAX_SEATS = 7
-MAX_SEATS_EACH = MAX_SEATS    # seats one player can take at the same table (no limit: every free one)
+MAX_SEATS = 20
+MAX_SEATS_EACH = 7            # seats one player can take at the same table
 MAX_BET_MULT = 100            # a table's maximum bet is this many times its minimum
 # the minimum bets anyone can open a table with; the high-stakes ones at the end
 MIN_BETS = (10, 25, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000,
@@ -88,6 +92,8 @@ EXACT_KEYS = frozenset({"balance"})
 MAX_MESSAGES_PER_SECOND = 12
 # pauses, so the page can animate each step
 DEAL_EACH = 0.28              # per card dealt
+DEAL_FAST = 0.14              # ...when more than DEAL_FAST_FROM players are dealt in (the page deals as fast)
+DEAL_FAST_FROM = 8
 DEAL_END = 0.8
 SHUFFLE_PAUSE = 2.2
 REVEAL_PAUSE = 1.1
@@ -248,7 +254,8 @@ class Seat:
 
 
 class Table:
-    def __init__(self, room: "Room", table_id: int, host_id: int, host_name: str, min_bet: int, max_players: int):
+    def __init__(self, room: "Room", table_id: int, host_id: int, host_name: str, min_bet: int, max_players: int,
+                 speed: bool = False):
         self.room = room
         self.id = table_id
         self.host_id = host_id
@@ -257,14 +264,23 @@ class Table:
         cap = room.hub.server.settings.max_bet
         self.max_bet = max(min_bet, min(min_bet * MAX_BET_MULT, cap) if cap else min_bet * MAX_BET_MULT)
         self.max_players = max_players
+        self.speed = speed            # Speed Blackjack: everyone plays their hands at once (else one by one, in seat order)
         self.seats: list[Seat | None] = [None] * max_players
         self.phase = "betting"       # betting | dealing | playing | dealer | settle | closed
         self.shoe: list[Card] = new_deck(DECKS)
         self.cut = int(len(self.shoe) * RESHUFFLE_AT)
         self.dealer: list[Card] = []
         self.hole_hidden = True
-        self.turn: tuple[int, int] | None = None     # (seat, hand)
-        self.deadline = 0.0
+        # player -> the (seat, hand) they're playing now: one player at a time in seat order, at a Speed Blackjack
+        # table every player with a hand left at once (each their own first hand not yet played)
+        self.turns: dict[int, tuple[int, int]] = {}
+        self.deadlines: dict[int, float] = {}         # player -> when their turn runs out
+        self.turn_tokens: dict[int, int] = {}         # player -> changed to cancel their turn timer and picked action
+        self.turn_timers: dict[int, asyncio.Task] = {}
+        self.turn_seq = 0
+        self.acting: tuple[int, int] | None = None    # the hand an action is being taken on right now
+        self.deal_each = DEAL_EACH                    # seconds per card in this round's deal
+        self.deadline = 0.0                           # the betting countdown
         self.round_no = 0
         self.round_double = False     # this round's side bets pay double (the server's switch, as it was at the deal)
         self.log: list[str] = []
@@ -272,14 +288,20 @@ class Table:
         self.event: dict = {}
         self.seq = 0
         self.lock = asyncio.Lock()
-        self.token = 0                # bumped to cancel the running betting / turn timer
+        self.token = 0                # bumped to cancel the running betting timer
         self.timer: asyncio.Task | None = None
         self.flow: asyncio.Task | None = None
-        self.pre_task: asyncio.Task | None = None   # a hand's action picked before its turn, about to be taken
+        self.pre_tasks: dict[int, asyncio.Task] = {}   # player -> their hand's action picked before its turn, about to be taken
 
     @property
     def db(self):
         return self.room.hub.server.db
+
+    @property
+    def turn(self) -> tuple[int, int] | None:
+        """The (seat, hand) being played: the hand an action is being taken on, else the first one whose turn it is
+        (in seat order that's the only one). The cards drawn while playing go to this hand."""
+        return self.acting or min(self.turns.values(), default=None)
 
     @property
     def guild_id(self) -> int:
@@ -335,7 +357,8 @@ class Table:
             s.bet, s.ready, s.hands, s.won = 0, False, [], 0
             self.reset_side(s)
             await self.room.push_me(s.user_id)
-        self.dealer, self.turn, self.phase, self.deadline = [], None, "betting", 0
+        self.end_turns()
+        self.dealer, self.phase, self.deadline = [], "betting", 0
         self.note("Something went wrong, so this round's bets were refunded")
         await self.push({"kind": "clear"})
 
@@ -347,7 +370,8 @@ class Table:
     # ---------------------------------------------------------------- what the page sees
     def summary(self) -> dict:
         return {"id": self.id, "name": self.name, "min_bet": self.min_bet, "max_bet": self.max_bet,
-                "seated": len(self.seated()), "max": self.max_players, "phase": self.phase, "round": self.round_no,
+                "seated": len(self.seated()), "max": self.max_players, "speed": self.speed, "phase": self.phase,
+                "round": self.round_no,
                 "players": [s.name for _, s in self.seated()]}
 
     def view(self, user_id: int) -> dict:
@@ -375,18 +399,26 @@ class Table:
         else:
             dealer = {"cards": [], "total": 0, "soft": False, "blackjack": False}
         mine = [i for i, s in self.seated() if s.user_id == user_id]
+        playing = self.phase == "playing"
+        # "turn" is the hand this player is playing; in seat order, someone else's (the only one) if not theirs
+        who = user_id if user_id in self.turns else None if self.speed else next(iter(self.turns), None)
+        turn = self.turns.get(who) if playing and who is not None else None
         out = {"type": "table", "id": self.id, "name": self.name, "host": str(self.host_id),
-               "min_bet": self.min_bet, "max_bet": self.max_bet, "max": self.max_players, "phase": self.phase,
-               "round": self.round_no, "seats": seats, "dealer": dealer,
-               "turn": {"seat": self.turn[0], "hand": self.turn[1]} if self.turn and self.phase == "playing" else None,
-               "deadline": int(self.deadline * 1000), "you": mine[0] if mine else -1, "mine": mine, "log": self.log[-LOG_SENT:], "result": self.result,
+               "min_bet": self.min_bet, "max_bet": self.max_bet, "max": self.max_players, "speed": self.speed,
+               "phase": self.phase, "round": self.round_no, "seats": seats, "dealer": dealer,
+               "turn": {"seat": turn[0], "hand": turn[1]} if turn else None,
+               "turns": [{"seat": i, "hand": j, "deadline": int(self.deadlines.get(uid, 0) * 1000)}
+                         for uid, (i, j) in sorted(self.turns.items(), key=lambda t: t[1])] if playing else [],
+               "deadline": int((self.deadlines.get(who, 0) if turn else 0 if playing else self.deadline) * 1000),
+               "deal_each": self.deal_each,
+               "you": mine[0] if mine else -1, "mine": mine, "log": self.log[-LOG_SENT:], "result": self.result,
                "event": self.event, "seq": self.seq, "bet_time": BET_TIME, "turn_time": TURN_TIME,
                # double side bets: once the cards are out, what this round was dealt with; before, the switch
                "double": self.round_double if self.dealer else self.room.double_side,
                "shoe": len(self.shoe), "shoe_size": DECKS * 52}
-        me = self.seats[self.turn[0]] if self.turn and self.phase == "playing" else None
+        me = self.seats[turn[0]] if turn else None
         if me and me.user_id == user_id:
-            h = me.hands[self.turn[1]]
+            h = me.hands[turn[1]]
             two = len(h.cards) == 2 and not h.done
             out["can_double"] = two
             out["can_split"] = two and len(me.hands) < MAX_HANDS and card_value(h.cards[0]) == card_value(h.cards[1])
@@ -451,11 +483,12 @@ class Table:
     async def request_leave(self, seat: Seat) -> str:
         if seat.hands and self.phase != "betting":
             seat.leaving = True
-            if self.turn and self.seats[self.turn[0]] is seat:
+            on = self.turns.get(seat.user_id)
+            if on and self.seats[on[0]] is seat:
                 for h in seat.hands:
                     h.done = True
                 self.note(f"{seat.name} stands and leaves")
-                await self.push({"kind": "stand", "seat": self.turn[0], "hand": self.turn[1]})
+                await self.push({"kind": "stand", "seat": on[0], "hand": on[1]})
                 await self.advance()
             else:
                 await self.push()
@@ -638,17 +671,18 @@ class Table:
                 s.bet = 0
             self.note(f"— Round #{self.round_no} — dealer shows {up}")
             self.phase = "playing"
-            self.turn = None
+            self.end_turns()
+            self.deal_each = DEAL_FAST if len(players) > DEAL_FAST_FROM else DEAL_EACH
             await self.push({"kind": "deal", "round": self.round_no})
             cards = 2 * len(players) + 2
-        await asyncio.sleep(DEAL_EACH * cards + DEAL_END)
+        await asyncio.sleep(self.deal_each * cards + DEAL_END)
         async with self.lock:
             pause = await self.settle_side_bets()
         if pause:
             await asyncio.sleep(pause)
         async with self.lock:
             if is_blackjack(self.dealer):
-                self.turn = None
+                self.end_turns()
                 self.phase = "dealer"
                 self.spawn(self.dealer_flow())
                 return
@@ -697,40 +731,76 @@ class Table:
         return SIDE_PAUSE + (SIDE_DOUBLE_PAUSE if any(r["win"] and r["double"] for r in results) else 0)
 
     async def advance(self) -> None:
-        """The next hand to play (from the dealer's left), or the dealer's turn once every hand is done."""
+        """Who plays which hand now. In seat order: the first hand not yet played, from the dealer's left. At a Speed
+        Blackjack table: every player their own first hand not yet played, all at the same time. Once every hand is
+        done, it's the dealer's turn."""
+        want: dict[int, tuple[int, int]] = {}
         for i, s in self.playing():
+            if s.user_id in want:
+                continue
             for j, h in enumerate(s.hands):
                 if h.done:
                     continue
                 if s.leaving:
                     h.done = True
                     continue
-                self.turn = (i, j)
-                self.restart_turn_timer()
-                pre, h.pre = h.pre, ""
-                await self.push({"kind": "turn", "seat": i, "hand": j, **({"pre": pre} if pre else {})})
-                if pre:
-                    self.pre_task = asyncio.create_task(self._pre_act(self.token, s.user_id, pre))
-                return
-        self.turn = None
-        self.token += 1
-        self.phase = "dealer"
-        self.spawn(self.dealer_flow())
+                want[s.user_id] = (i, j)
+                break
+            if want and not self.speed:
+                break
+        old, self.turns = self.turns, want
+        for uid in old:
+            if want.get(uid) != old[uid]:
+                self.stop_turn_timer(uid)
+                self.deadlines.pop(uid, None)
+        if not want:
+            self.end_turns()
+            self.phase = "dealer"
+            self.spawn(self.dealer_flow())
+            return
+        started = []
+        for uid, (i, j) in want.items():
+            if old.get(uid) == (i, j):
+                continue
+            self.restart_turn_timer(uid)
+            h = self.seats[i].hands[j]
+            pre, h.pre = h.pre, ""
+            started.append((uid, i, j, pre))
+        if len(started) == 1:
+            _, i, j, pre = started[0]
+            await self.push({"kind": "turn", "seat": i, "hand": j, **({"pre": pre} if pre else {})})
+        elif started:
+            await self.push({"kind": "turns", "turns": [{"seat": i, "hand": j} for _, i, j, _ in started]})
+        elif want != old:
+            await self.push()      # someone at a Speed Blackjack table played their last hand
+        for uid, i, j, pre in started:
+            if pre:
+                self.pre_tasks[uid] = asyncio.create_task(self._pre_act(uid, self.turn_tokens[uid], pre))
 
-    def restart_turn_timer(self) -> None:
-        self.token += 1
-        token = self.token
-        self.deadline = time.time() + TURN_TIME
-        if self.timer and self.timer is not asyncio.current_task():
-            self.timer.cancel()
-        self.timer = asyncio.create_task(self._turn_timeout(token))
+    def stop_turn_timer(self, user_id: int) -> None:
+        self.turn_seq += 1
+        self.turn_tokens[user_id] = self.turn_seq
+        task = self.turn_timers.pop(user_id, None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
 
-    async def _turn_timeout(self, token: int) -> None:
+    def restart_turn_timer(self, user_id: int) -> None:
+        self.stop_turn_timer(user_id)
+        self.deadlines[user_id] = time.time() + TURN_TIME
+        self.turn_timers[user_id] = asyncio.create_task(self._turn_timeout(user_id, self.turn_tokens[user_id]))
+
+    def end_turns(self) -> None:
+        """No one's turn any more (the dealer's turn, the round is over, or the table closes)."""
+        for uid in list(self.turn_timers):
+            self.stop_turn_timer(uid)
+        self.turns, self.deadlines, self.acting = {}, {}, None
+
+    async def _turn_timeout(self, user_id: int, token: int) -> None:
         await asyncio.sleep(TURN_TIME)
         async with self.lock:
-            if token != self.token or self.phase != "playing" or not self.turn:
+            if token != self.turn_tokens.get(user_id) or self.phase != "playing" or user_id not in self.turns:
                 return
-            i, j = self.turn
+            i, j = self.turns[user_id]
             s = self.seats[i]
             if s is None:
                 return
@@ -748,12 +818,12 @@ class Table:
             except Exception:
                 log.exception("Blackjack (Activity): advance after a timeout failed")
 
-    async def _pre_act(self, token: int, user_id: int, action: str) -> None:
+    async def _pre_act(self, user_id: int, token: int, action: str) -> None:
         """Takes the action the player picked before this hand's turn came, after a moment so everyone sees whose
         turn it is. Nothing happens if the turn moved on in the meantime (the player acted themselves, or left)."""
         await asyncio.sleep(PRE_PAUSE)
         async with self.lock:
-            if token != self.token or self.phase != "playing" or not self.turn:
+            if token != self.turn_tokens.get(user_id) or self.phase != "playing" or user_id not in self.turns:
                 return
             try:
                 await self.act(user_id, action)
@@ -772,17 +842,24 @@ class Table:
         h = s.hands[hand]
         if h.done or s.leaving:
             raise Rejected("That hand is already finished.")
-        if self.turn == (seat, hand):
+        if self.turns.get(user_id) == (seat, hand):
             raise Rejected("It's that hand's turn: play it now.")
         h.pre = action
 
     async def act(self, user_id: int, action: str) -> None:
-        if self.phase != "playing" or not self.turn:
+        if self.phase != "playing" or user_id not in self.turns:
             raise Rejected("It's not your turn.")
-        i, j = self.turn
+        i, j = self.turns[user_id]
         s = self.seats[i]
         if s is None or s.user_id != user_id:
             raise Rejected("It's not your turn.")
+        self.acting = (i, j)          # the cards drawn now go to this hand
+        try:
+            await self._act(user_id, action, i, j, s)
+        finally:
+            self.acting = None
+
+    async def _act(self, user_id: int, action: str, i: int, j: int, s: Seat) -> None:
         h = s.hands[j]
         label = f"{s.name}" + (f" (hand {j + 1})" if len(s.hands) > 1 else "")
         if action == "hit":
@@ -834,17 +911,19 @@ class Table:
         elif h.value == 21:
             h.done = True
         if h.done:
-            self.token += 1
+            self.stop_turn_timer(user_id)
+            self.acting = None
             await self.push(ev)
             await self.advance()
         else:
-            self.restart_turn_timer()
+            self.restart_turn_timer(user_id)
+            self.acting = None
             await self.push(ev)
 
     async def dealer_flow(self) -> None:
         async with self.lock:
             self.phase = "dealer"
-            self.turn = None
+            self.end_turns()
             self.hole_hidden = False
             dealer_bj = is_blackjack(self.dealer)
             self.note(f"Dealer turns over {self.dealer[1]}: " + ("blackjack!" if dealer_bj else
@@ -915,7 +994,7 @@ class Table:
             "Dealer busts" if dealer_total > 21 else f"Dealer has {dealer_total}")
         self.note(f"{self.result} · " + " · ".join(lines))
         self.phase = "settle"
-        self.turn = None
+        self.end_turns()
         await self.push({"kind": "settle", "payouts": payouts})
 
     async def clear_round(self) -> None:
@@ -926,7 +1005,7 @@ class Table:
                 await self.remove(s)
         self.dealer = []
         self.hole_hidden = True
-        self.turn = None
+        self.end_turns()
         self.result = ""
         self.phase = "betting"
         self.deadline = 0
@@ -953,6 +1032,7 @@ class Table:
     async def close(self) -> None:
         self.phase = "closed"
         self.token += 1
+        self.end_turns()
         for task in (self.timer, self.flow):
             if task and task is not asyncio.current_task():
                 task.cancel()
@@ -1041,7 +1121,9 @@ class Room:
         kind = msg.get("type")
         if kind == "create":
             min_bet, max_players = bignum.json_int(msg.get("min_bet")), msg.get("max_players", 5)
-            if min_bet is None or not isinstance(max_players, int) or isinstance(max_players, bool):
+            speed = msg.get("speed", False)
+            if (min_bet is None or not isinstance(max_players, int) or isinstance(max_players, bool)
+                    or not isinstance(speed, bool)):
                 raise Rejected("Invalid table settings.")
             s = self.hub.server.settings
             if min_bet < s.min_bet:
@@ -1059,15 +1141,16 @@ class Room:
                 raise Rejected("You're already sitting at a table. Leave it first.")
             if len(self.tables) >= MAX_TABLES:
                 raise Rejected("This server has the most blackjack tables it can have open. Join one of them.")
-            t = Table(self, self.next_id, v.user_id, v.name, min_bet, max_players)
+            t = Table(self, self.next_id, v.user_id, v.name, min_bet, max_players, speed)
             self.next_id += 1
             async with t.lock:
                 await t.add_player(v.user_id, v.name, v.avatar, max_players // 2)
                 self.tables[t.id] = t
                 v.watching = t.id
                 await t.push()
-            log.info("Blackjack (Activity): user %s opened table %s (bets %s-%s, %s seats) in guild %s", v.user_id,
-                     t.id, f"{t.min_bet:,}", f"{t.max_bet:,}", max_players, self.guild_id)
+            log.info("Blackjack (Activity): user %s opened %stable %s (bets %s-%s, %s seats) in guild %s", v.user_id,
+                     "a Speed Blackjack " if speed else "", t.id, f"{t.min_bet:,}", f"{t.max_bet:,}", max_players,
+                     self.guild_id)
         elif kind == "watch":
             tid = msg.get("table")
             seated = self.table_of(v.user_id)

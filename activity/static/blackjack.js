@@ -386,7 +386,7 @@ function setupInfo() {
       <li>Tables have up to ${W.max_seats} seats. When they don't all fit on your screen, the table turns to the action
       (your seat, or whoever is playing). The strip underneath shows every seat: tap it, or drag the table, to look
       around.</li>
-      <li>You can play up to ${W.max_each} seats: tap <b>+ SEAT</b> on any empty one. With <b>⧉ All seats</b> on (it is
+      <li>You can play more than one seat: tap <b>+ SEAT</b> on any empty one. With <b>⧉ All seats</b> on (it is
       until you switch it off), every chip goes on all your seats at once; switch it off and tap one of your seats to
       put your chips there. <b>Clear</b>, <b>Rebet</b>, <b>×2</b> and <b>Deal</b> work on all your seats; × on a
       seat leaves just that one.</li>

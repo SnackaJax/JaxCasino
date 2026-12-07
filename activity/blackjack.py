@@ -79,7 +79,7 @@ SIT_OUT_LIMIT = 5             # rounds in a row without a bet before a player is
 OFFLINE_GRACE = 60            # seconds a player who closed the Activity keeps an empty seat (no bet) between rounds
 MAX_TABLES = 8                # per server
 MAX_SEATS = 20
-MAX_SEATS_EACH = 7            # seats one player can take at the same table
+MAX_SEATS_EACH = MAX_SEATS    # seats one player can take at the same table (no limit: every free one)
 MAX_BET_MULT = 100            # a table's maximum bet is this many times its minimum
 # the minimum bets anyone can open a table with; the high-stakes ones at the end
 MIN_BETS = (10, 25, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000,

@@ -20,6 +20,7 @@ log = logging.getLogger("jaxcasino.spinfrenzy")
 
 # games /casino can open directly (activity.server.GAME_PAGES has their pages)
 GAMES = {"spinfrenzy": "Spin Frenzy", "bangerbash": "Banger Bash", "poker": "Poker", "blackjack": "Blackjack",
+         "roulette": "Roulette",
          **({"reefrush": "Reef Rush"} if config.REEF_RUSH_ENABLED else {}),
          **({"raccoonheist": "Raccoon Heist"} if config.RACCOON_HEIST_ENABLED else {})}
 

@@ -95,9 +95,14 @@ SESSION_DAYS = 30
 MAX_NOTE = 200
 # Game switches per server, saved in the settings table (database.get_setting). Each: (default, label for the log).
 # bj_double_side: blackjack in the Activity pays side bet wins out, then doubles them (activity/blackjack.py).
-GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets")}
+# roulette_la_partage / roulette_max_win: live roulette's La Partage switch and the most one spot can win
+# (activity/roulette.py; keep the default in step with its DEFAULT_MAX_WIN).
+GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets"),
+                                             "roulette_la_partage": (False, "Roulette La Partage"),
+                                             "roulette_max_win": (35_000_000_000, "Roulette payout limit per spot")}
 # Messages to the open casino games (the messages page): the games, as activity/server.py's GAMES calls them
-MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "poker": "Poker", "banger": "Banger Bash",
+MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "roulette": "Roulette", "poker": "Poker",
+                 "banger": "Banger Bash",
                  "reef": "Reef Rush", "heist": "Raccoon Heist"}
 MESSAGE_MAX = 300           # characters
 LOGIN_FAILS = 5            # wrong passwords allowed per LOGIN_WINDOW before logins pause
@@ -723,6 +728,8 @@ class AdminPanel:
         value = body.get("value")
         if type(value) is not type(default):
             raise web.HTTPBadRequest(text="wrong kind of value")
+        if isinstance(value, int) and value < 0:
+            raise web.HTTPBadRequest(text="it can't be negative")
         await self.db.set_setting(int(gid), key, value)
         log.info("Admin panel: %s set to %r in %s", label, value, gid)
         changed = getattr(self.directory, "setting_changed", None)

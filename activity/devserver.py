@@ -1,4 +1,4 @@
-"""Runs the Activity (game menu, Spin Frenzy, Banger Bash, Poker, Blackjack, Reef Rush, Raccoon Heist) locally, without Discord, for testing in a browser.
+"""Runs the Activity (game menu, Spin Frenzy, Banger Bash, Poker, Blackjack, Roulette, Reef Rush, Raccoon Heist) locally, without Discord, for testing in a browser.
 
     python -m activity.devserver [--port 8766] [--db activity_dev.db]
 
@@ -150,6 +150,19 @@ def force_blackjack(ranks: list[str]) -> None:
     blackjack.draw_upcard = forced(real_upcard)
 
 
+def force_roulette(numbers: list[int]) -> None:
+    """Testing aid: the roulette ball lands on these numbers in turn (e.g. --roulette 0,17,32)."""
+    from activity import roulette
+    order = iter(numbers * 10_000)
+    roulette.draw_result = lambda room: next(order)
+
+
+def roulette_times(bet: int) -> None:
+    """Testing aid: a shorter roulette betting countdown."""
+    from activity import roulette
+    roulette.BET_TIME = bet
+
+
 async def main(port: int, db_path: str, bet_seconds: int) -> None:
     db = Database(db_path)
     await db.connect()
@@ -187,7 +200,14 @@ if __name__ == "__main__":
                                                       "hook, boss, grab, bonus")
     parser.add_argument("--blackjack", default="", help="comma-separated card ranks live blackjack deals first, in "
                                                          "dealing order (testing), e.g. 8,8,6,8,K,3")
+    parser.add_argument("--roulette", default="", help="comma-separated numbers the roulette ball lands on in turn "
+                                                         "(testing), e.g. 0,17,32")
+    parser.add_argument("--roulette-bet", type=int, default=0, help="roulette betting seconds (testing)")
     args = parser.parse_args()
+    if args.roulette:
+        force_roulette([int(s) for s in args.roulette.split(",") if s.strip()])
+    if args.roulette_bet:
+        roulette_times(args.roulette_bet)
     if args.blackjack:
         force_blackjack([s.strip() for s in args.blackjack.split(",") if s.strip()])
     if args.force:

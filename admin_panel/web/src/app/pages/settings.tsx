@@ -3,9 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api, ApiError, type GameSettings, type Guild } from "@/app/api"
 import { EconomyReset } from "@/app/economy-reset"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { compact, credits, parseAmount } from "@/app/format"
 import { cn } from "@/lib/utils"
+import { useState } from "react"
 
 /** Game switches for one server. A change is saved and passed to the running games straight away. */
 export function SettingsPage({ guild }: { guild: Guild }) {
@@ -65,6 +69,13 @@ export function SettingsPage({ guild }: { guild: Guild }) {
             </CardContent>
           </Card>
         )}
+        {settings.data ? (
+          <RouletteCard
+            data={settings.data}
+            busy={change.isPending}
+            onChange={(key, value) => change.mutate({ key, value })}
+          />
+        ) : null}
         <EconomyReset guild={guild} />
       </div>
     </div>
@@ -90,5 +101,75 @@ function Switch({ label, on, busy, onChange }: { label: string; on: boolean; bus
         className={cn("bg-background inline-block size-4 rounded-full shadow transition-transform", on ? "translate-x-6" : "translate-x-1")}
       />
     </button>
+  )
+}
+
+/** Live roulette: La Partage, and the most one spot can win (which sets each spot's stake limit). */
+function RouletteCard({ data, busy, onChange }: {
+  data: GameSettings
+  busy: boolean
+  onChange: (key: "roulette_la_partage" | "roulette_max_win", value: boolean | number) => void
+}) {
+  const [raw, setRaw] = useState("")
+  const parsed = raw.trim() === "" ? null : parseAmount(raw)
+  const bad = raw.trim() !== "" && (parsed === null || parsed > Number.MAX_SAFE_INTEGER)
+  const max = data.roulette_max_win
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <CardTitle className="flex items-center gap-2">
+            Roulette: La Partage
+            {data.roulette_la_partage ? <Badge className="bg-emerald-600 text-white">on</Badge> : null}
+          </CardTitle>
+          <CardDescription>
+            When the ball lands on zero, bets on red, black, odd, even, 1–18 and 19–36 get half their stake back
+            instead of losing it all. Those bets then pay back 98.6% instead of 97.3%; every other bet stays at 97.3%.
+            It counts from the next spin, and players see it in the game's rules line.
+          </CardDescription>
+        </div>
+        <Switch
+          label="Roulette La Partage"
+          on={!!data.roulette_la_partage}
+          busy={busy}
+          onChange={(value) => onChange("roulette_la_partage", value)}
+        />
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        <div className="text-sm font-medium">Most one spot can win</div>
+        <p className="text-muted-foreground text-sm">
+          {max ? (
+            <>
+              Now {credits(max)}: a straight up takes up to {compact(Math.floor(max / 35))}, a split{" "}
+              {compact(Math.floor(max / 17))}, a dozen {compact(Math.floor(max / 2))} and red or black {compact(max)}.
+            </>
+          ) : (
+            <>No limit: a spot takes as much as a player can afford.</>
+          )}{" "}
+          The bot's maximum bet, if set, also limits every spot.
+        </p>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (parsed === null || bad) return
+            onChange("roulette_max_win", parsed)
+            setRaw("")
+          }}
+        >
+          <Input
+            className="w-48"
+            placeholder="35b, 500m, or 0"
+            value={raw}
+            onChange={(e) => setRaw(e.target.value)}
+            aria-label="Most one roulette spot can win"
+          />
+          <Button type="submit" size="sm" disabled={busy || parsed === null || bad}>
+            Save
+          </Button>
+          {bad ? <span className="text-destructive text-xs">Use a whole amount, like 35b or 500m.</span> : null}
+        </form>
+      </CardContent>
+    </Card>
   )
 }

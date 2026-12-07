@@ -79,6 +79,17 @@
       border-radius: 12px; background: rgba(2, 20, 34, .55); border: 2px solid rgba(79, 224, 208, .45); }
     .mini-grid i { border-radius: 50%; animation: bob 1.8s ease-in-out infinite; box-shadow: inset -3px -4px 0 rgba(0,0,0,.25), inset 3px 3px 0 rgba(255,255,255,.3); }
     .mini-grid i:nth-child(3n) { animation-delay: .3s; } .mini-grid i:nth-child(4n+1) { animation-delay: .6s; }
+    .rl { background: radial-gradient(ellipse at 50% 30%, #1f8d60, #053524); border-color: #3a2216; }
+    .rl:hover { box-shadow: 0 0 30px rgba(232, 189, 87, .55); }
+    .rl .name { font-family: "Cinzel", Georgia, serif; font-weight: 900; color: #fff0b8; }
+    .mini-roul { position: relative; height: 74%; aspect-ratio: 1; border-radius: 50%;
+      background: radial-gradient(circle, #7a4321 0 34%, transparent 35%),
+        repeating-conic-gradient(#b81c2a 0 9.73deg, #141518 9.73deg 19.46deg);
+      box-shadow: 0 0 0 4px #5a2a12, 0 0 0 6px #e8bd57, 0 8px 18px rgba(0,0,0,.5); animation: roul 9s linear infinite; }
+    .mini-roul::after { content: ""; position: absolute; left: 50%; top: 9%; width: 9%; aspect-ratio: 1; border-radius: 50%; background: #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,.6); }
+    @keyframes roul { to { transform: rotate(-360deg); } }
+    @media (prefers-reduced-motion: reduce) { .mini-roul { animation: none; } }
     .rh { background: radial-gradient(ellipse at 50% 25%, #2b3350, #0d0f1c 75%); border-color: #f2c14e; }
     .rh:hover { box-shadow: 0 0 30px rgba(242, 193, 78, .6); }
     .rh .name { color: #f2c14e; text-shadow: 0 2px 0 #3a2a08, 0 0 14px rgba(242, 193, 78, .45); }
@@ -160,6 +171,11 @@
         <div class="art"><div class="mini-cards"><span>A<b>♠</b></span><span class="r">K<b>♥</b></span></div></div>
         <div class="name">Poker</div>
         <div class="desc">Texas Hold'em tables · play the others in the server</div>
+      </button>
+      <button class="card rl" data-go="/roulette">
+        <div class="art"><div class="mini-roul" aria-hidden="true"></div></div>
+        <div class="name">Roulette</div>
+        <div class="desc">One live wheel for the server · see everyone's chips</div>
       </button>
       <button class="card bj" data-go="/blackjack">
         <div class="art"><div class="mini-cards"><span>A<b>♠</b></span><span class="r">J<b>♦</b></span><i class="chip21">21</i></div></div>

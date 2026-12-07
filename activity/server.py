@@ -17,6 +17,8 @@ Routes
   GET  /ws/poker          the poker connection (one poker room per server, with its tables)
   GET  /blackjack         the live blackjack page (static/blackjack.html); its game server is activity/blackjack.py
   GET  /ws/blackjack      the blackjack connection (one blackjack room per server, with its tables)
+  GET  /roulette          the live roulette page (static/roulette.html); its game server is activity/roulette.py
+  GET  /ws/roulette       the roulette connection (one shared wheel per server)
   GET  /static/...        scripts, styles and the vendored Discord Embedded App SDK
   GET  /api/config        public settings the page needs (the application's client id)
   POST /api/token         exchanges the OAuth2 code from the SDK for an access token and a game session
@@ -52,6 +54,7 @@ from activity import engine
 from activity.banger import BangerHub
 from activity.blackjack import BlackjackHub
 from activity.heist import HeistHub
+from activity.roulette import RouletteHub
 from activity.pagemeta import PageCache
 from activity.poker import PokerHub
 from activity.reef import ReefHub
@@ -71,7 +74,7 @@ GAME = "spinfrenzy"   # name used in the game log, /stats and /serverstats
 SESSION_TTL = 12 * 60 * 60
 START_GAME_TTL = 120         # how long a "/casino game:..." launch waits for the menu to open that game
 GAME_PAGES = {"spinfrenzy": "/spinfrenzy", "bangerbash": "/bangerbash", "poker": "/poker",
-              "blackjack": "/blackjack",
+              "blackjack": "/blackjack", "roulette": "/roulette",
               **({"reefrush": "/reefrush"} if config.REEF_RUSH_ENABLED else {}),
               **({"raccoonheist": "/raccoonheist"} if config.RACCOON_HEIST_ENABLED else {})}
 IDLE_SHUTDOWN = 120          # an instance with nobody connected stops after this many seconds
@@ -562,6 +565,7 @@ class ActivityServer:
         self.pages = PageCache(STATIC, config.WEB_LOGIN_URL)   # pages with their link-preview tags
         self.reef = ReefHub(self)
         self.heist = HeistHub(self)
+        self.roulette = RouletteHub(self)
         self.start_with: dict[int, tuple[str, float]] = {}   # user id -> (game page, expiry): see want_game
         self.instance_guilds: dict[str, tuple[int | None, float]] = {}   # instance id -> (guild id, expiry)
         self.token_calls: dict[str, deque] = {}   # address ("" = everyone) -> times of recent sign-ins
@@ -588,6 +592,8 @@ class ActivityServer:
             web.get("/ws/poker", self.poker.websocket),
             web.get("/blackjack", self.blackjack_page),
             web.get("/ws/blackjack", self.blackjack.websocket),
+            web.get("/roulette", self.roulette_page),
+            web.get("/ws/roulette", self.roulette.websocket),
             web.get("/api/config", self.api_config),
             web.post("/api/token", self.api_token),
             web.post("/api/start-game", self.api_start_game),
@@ -617,6 +623,7 @@ class ActivityServer:
         await self.blackjack.stop()
         await self.reef.stop()
         await self.heist.stop()
+        await self.roulette.stop()
         for inst in list(self.instances.values()):
             if inst.task:
                 inst.task.cancel()
@@ -671,6 +678,9 @@ class ActivityServer:
 
     async def blackjack_page(self, request: web.Request) -> web.StreamResponse:
         return self.html_page("blackjack.html", "/blackjack")
+
+    async def roulette_page(self, request: web.Request) -> web.StreamResponse:
+        return self.html_page("roulette.html", "/roulette")
 
     async def api_config(self, request: web.Request) -> web.Response:
         s = self.settings
@@ -931,7 +941,7 @@ class ActivityServer:
                                                                                          dict | None, str | None]:
         """Checks a page's first websocket message: (session, guild id, member, problem). Every game's connection
         comes through here, so this is also where a player's open connections are counted, and remembered with their
-        game (spinfrenzy, blackjack, poker, banger, reef or heist; the admin panel's MESSAGE_GAMES) for messages
+        game (spinfrenzy, blackjack, roulette, poker, banger, reef or heist; the admin panel's MESSAGE_GAMES) for messages
         from the admin panel."""
         if not isinstance(hello, dict) or hello.get("type") != "join":
             return None, None, None, "Bad hello."

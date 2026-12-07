@@ -52,6 +52,10 @@ class BotDirectory:
             server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
             if server is not None:
                 await server.blackjack.set_double_side(guild_id, bool(value))
+        elif key.startswith("roulette_"):
+            server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
+            if server is not None:
+                await server.roulette.set_setting(guild_id, key, value)
 
     def _casino(self):
         return getattr(self.bot.get_cog("SpinFrenzy"), "server", None)   # activity.server.ActivityServer

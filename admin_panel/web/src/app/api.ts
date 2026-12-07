@@ -74,6 +74,10 @@ export type Session = {
 export type GameSettings = {
   /** blackjack in the Activity: side bet wins are paid out, then doubled */
   bj_double_side: boolean
+  /** live roulette: even-money bets get half back on zero */
+  roulette_la_partage: boolean
+  /** live roulette: the most one spot can win (0 = no limit) */
+  roulette_max_win: number
 }
 
 export type MessageStyle = "info" | "warning" | "celebrate"

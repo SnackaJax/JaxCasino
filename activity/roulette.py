@@ -82,7 +82,10 @@ class Viewer:
 
 
 class Room:
-    """The roulette wheel of one server and everyone who has it open."""
+    """The roulette wheel of one server and everyone who has it open. Lightning roulette
+    (activity/lightning_roulette.py) is this with a storm before the spin: see before_spin and payout."""
+    game = GAME                   # escrow, game log and /stats
+    fav_key = FAV_KEY
 
     def __init__(self, hub: "RouletteHub", guild_id: int):
         self.hub = hub
@@ -192,6 +195,7 @@ class Room:
                     self.phase, self.deadline = "closed", 0
                     await self.push()
                 await asyncio.sleep(CLOSE_TIME)
+                await self.before_spin()
                 async with self.lock:
                     result = draw_result(self)
                     self.spin = {"result": result, "start": now_ms(), "ms": int(SPIN_TIME * 1000),
@@ -250,6 +254,13 @@ class Room:
             except asyncio.TimeoutError:
                 pass
 
+    async def before_spin(self) -> None:
+        """Between "no more bets" and the spin (nothing here; lightning roulette's storm)."""
+
+    def payout(self, key: str, stake: int, result: int) -> int:
+        """What one bet returns, stake included."""
+        return E.payout(key, stake, result, self.la_partage)
+
     async def settle(self, result: int) -> None:
         self.wins, self.big = {}, None
         total_in = total_out = 0
@@ -259,7 +270,7 @@ class Room:
                 continue
             paid = 0
             for key, stake in bets.items():
-                back = E.payout(key, stake, result, self.la_partage)
+                back = self.payout(key, stake, result)
                 paid += back
                 won = back - stake
                 if won > 0 and (self.big is None or won > self.big["amount"]):
@@ -308,7 +319,7 @@ class Room:
         total = sum(adds.values())
         wager = self.wagers.get(user_id)
         if wager is None:
-            wager = await Wager.create(self.db, self.guild_id, user_id, total, GAME)
+            wager = await Wager.create(self.db, self.guild_id, user_id, total, self.game)
             if wager is None:
                 raise Rejected("You don't have enough credits for that.")
             self.wagers[user_id] = wager
@@ -342,7 +353,7 @@ class Room:
             await wager.refund()
         rest = sum(mine.values())
         if rest:
-            again = await Wager.create(self.db, self.guild_id, user_id, rest, GAME)
+            again = await Wager.create(self.db, self.guild_id, user_id, rest, self.game)
             if again is None:            # can't happen (the refund just paid it back), but never leave chips unpaid
                 mine.clear()
                 self.undo.pop(user_id, None)
@@ -357,11 +368,11 @@ class Room:
 
     # ---------------------------------------------------------------- favourites
     async def favs(self, user_id: int) -> list[dict]:
-        raw = await self.db.get_setting(self.guild_id, FAV_KEY.format(user_id), [])
+        raw = await self.db.get_setting(self.guild_id, self.fav_key.format(user_id), [])
         return [f for f in raw if isinstance(f, dict) and isinstance(f.get("bets"), dict)] if isinstance(raw, list) else []
 
     async def save_favs(self, user_id: int, favs: list[dict]) -> None:
-        await self.db.set_setting(self.guild_id, FAV_KEY.format(user_id), favs[:MAX_FAVS])
+        await self.db.set_setting(self.guild_id, self.fav_key.format(user_id), favs[:MAX_FAVS])
 
     @staticmethod
     def fav_name(raw, fallback: str) -> str:
@@ -502,6 +513,8 @@ class Room:
 
 
 class RouletteHub:
+    game = GAME                   # for ActivityServer.admit (the admin panel's messages to a game)
+
     def __init__(self, server):
         self.server = server          # activity.server.ActivityServer
         self.rooms: dict[int, Room] = {}
@@ -559,7 +572,7 @@ class RouletteHub:
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
             hello = json.loads(first.data)
-            session, guild_id, member, problem = await self.server.admit(hello, ws, "roulette")
+            session, guild_id, member, problem = await self.server.admit(hello, ws, self.game)
             if problem:
                 await ws.send_str(fatal_text(problem))
                 return ws

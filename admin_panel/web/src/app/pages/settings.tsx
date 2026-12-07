@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { compact, credits, parseAmount } from "@/app/format"
+import { compact, credits, gameName, parseAmount } from "@/app/format"
 import { cn } from "@/lib/utils"
 import { useState } from "react"
 
@@ -75,6 +75,30 @@ export function SettingsPage({ guild }: { guild: Guild }) {
             busy={change.isPending}
             onChange={(key, value) => change.mutate({ key, value })}
           />
+        ) : null}
+        {settings.data ? (
+          <Card>
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div className="flex flex-col gap-1.5">
+                <CardTitle className="flex items-center gap-2">
+                  {gameName("lightning")}: La Partage
+                  {settings.data.lightning_la_partage ? <Badge className="bg-emerald-600 text-white">on</Badge> : null}
+                </CardTitle>
+                <CardDescription>
+                  The same switch for lightning roulette: on zero, bets on red, black, odd, even, 1–18 and 19–36 get
+                  half their stake back. Struck numbers and straight ups don't change. There's no limit on what a spot
+                  can win here, so a 500x is always paid in full (the bot's maximum bet, if set, still limits each
+                  spot). Its name comes from LIGHTNING_ROULETTE_NAME in the bot's .env.
+                </CardDescription>
+              </div>
+              <Switch
+                label={`${gameName("lightning")} La Partage`}
+                on={!!settings.data.lightning_la_partage}
+                busy={change.isPending}
+                onChange={(value) => change.mutate({ key: "lightning_la_partage", value })}
+              />
+            </CardHeader>
+          </Card>
         ) : null}
         <EconomyReset guild={guild} />
       </div>

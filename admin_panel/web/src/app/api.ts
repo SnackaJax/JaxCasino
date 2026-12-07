@@ -68,6 +68,8 @@ export type Session = {
   password?: boolean
   /** opened through a proxy (Tailscale, say): away from home */
   away?: boolean
+  /** game names set in the bot's .env (lightning roulette's) */
+  game_names?: Record<string, string>
 }
 
 /** The server's game switches (GET/POST /api/settings) */
@@ -78,6 +80,8 @@ export type GameSettings = {
   roulette_la_partage: boolean
   /** live roulette: the most one spot can win (0 = no limit) */
   roulette_max_win: number
+  /** lightning roulette: even-money bets get half back on zero */
+  lightning_la_partage: boolean
 }
 
 export type MessageStyle = "info" | "warning" | "celebrate"

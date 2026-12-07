@@ -163,6 +163,13 @@ def roulette_times(bet: int) -> None:
     roulette.BET_TIME = bet
 
 
+def force_lightning(spec: str) -> None:
+    """Testing aid: lightning roulette strikes these numbers every round (e.g. --lightning 17:500,3:50)."""
+    from utils import lightning_engine
+    strikes = {int(n): int(x) for n, x in (part.split(":") for part in spec.split(",") if part.strip())}
+    lightning_engine.strike = lambda: dict(strikes)
+
+
 async def main(port: int, db_path: str, bet_seconds: int) -> None:
     db = Database(db_path)
     await db.connect()
@@ -203,11 +210,15 @@ if __name__ == "__main__":
     parser.add_argument("--roulette", default="", help="comma-separated numbers the roulette ball lands on in turn "
                                                          "(testing), e.g. 0,17,32")
     parser.add_argument("--roulette-bet", type=int, default=0, help="roulette betting seconds (testing)")
+    parser.add_argument("--lightning", default="", help="numbers:multipliers lightning roulette strikes every round "
+                                                         "(testing), e.g. 17:500,3:50")
     args = parser.parse_args()
     if args.roulette:
         force_roulette([int(s) for s in args.roulette.split(",") if s.strip()])
     if args.roulette_bet:
         roulette_times(args.roulette_bet)
+    if args.lightning:
+        force_lightning(args.lightning)
     if args.blackjack:
         force_blackjack([s.strip() for s in args.blackjack.split(",") if s.strip()])
     if args.force:

@@ -1,0 +1,40 @@
+/* Lightning roulette (lightning-roulette.html): roulette.css with a storm. The struck numbers get an electric glow and
+   a gold multiplier tag on the board, the wheel, the racetrack and the history; bolts and a flash come from
+   lightning-roulette.js. */
+:root { --felt: #1c2a63; --felt-d: #0a1233; --felt-l: #34489a; --bolt: #8fe9ff; --bolt2: #e9fbff; }
+body.lightning, .lightning #app { background: radial-gradient(ellipse at 50% 0%, #1b2552, #070b1c 70%); }
+.lightning .logo { color: var(--bolt2); text-transform: uppercase; flex: 0 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 480px) { .lightning .logo { font-size: 14px; letter-spacing: 1px; } }
+.lightning .logo i { color: #ffd34d; }
+
+.cell.n.struck { box-shadow: 0 0 0 calc(var(--u) * .06) var(--bolt), 0 0 calc(var(--u) * .45) calc(var(--u) * .08) rgba(143, 233, 255, .75);
+  z-index: 2; filter: brightness(1.18); }
+.cell .lx { position: absolute; left: 50%; top: min(-5px, calc(var(--u) * -.2)); transform: translateX(-50%); z-index: 3; pointer-events: none;
+  background: linear-gradient(#fff0a8, #f5b81f); color: #2a1800; border-radius: calc(var(--u) * .1);
+  font: 900 max(10px, calc(var(--u) * .26))/1 var(--font); padding: calc(var(--u) * .05) calc(var(--u) * .08); white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .5); animation: lx-pop .35s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes lx-pop { from { transform: translateX(-50%) scale(.2); opacity: 0; } }
+
+.rt circle.struck { stroke: var(--bolt); stroke-width: 3.5; filter: drop-shadow(0 0 5px var(--bolt)); }
+.rt text.lxr { font: 900 10px var(--font); fill: #2a1800; }
+.rt rect.lxr { fill: #f5c53a; }
+
+.hn { position: relative; }
+.hn.lxh { box-shadow: 0 0 0 2px #f5c53a, 0 0 8px rgba(245, 197, 58, .8); }
+.hn .x { position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); background: #f5c53a; color: #2a1800;
+  font: 900 8px/1 var(--font); padding: 1px 2px; border-radius: 3px; white-space: nowrap; }
+.hist { row-gap: 9px; }
+
+.lxhits { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.lxhits b { color: #ffd34d; }
+
+.bolts { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; overflow: visible; }
+.bolts path { fill: none; stroke: var(--bolt2); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px var(--bolt)) drop-shadow(0 0 14px var(--bolt)); animation: bolt .5s ease-out forwards; }
+.bolts path.thin { stroke-width: 1.4; opacity: .8; }
+@keyframes bolt { 0% { opacity: 0; } 12% { opacity: 1; } 30% { opacity: .55; } 42% { opacity: 1; } 100% { opacity: 0; } }
+.flash { position: absolute; inset: 0; pointer-events: none; z-index: 39; background: radial-gradient(circle at var(--fx, 50%) var(--fy, 30%), rgba(220, 248, 255, .55), rgba(140, 200, 255, .12) 45%, transparent 70%);
+  animation: flash .45s ease-out forwards; }
+@keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .bolts, .flash { display: none; } .cell .lx { animation: none; } }

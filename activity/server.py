@@ -19,6 +19,9 @@ Routes
   GET  /ws/blackjack      the blackjack connection (one blackjack room per server, with its tables)
   GET  /roulette          the live roulette page (static/roulette.html); its game server is activity/roulette.py
   GET  /ws/roulette       the roulette connection (one shared wheel per server)
+  GET  /lightning         lightning roulette (static/lightning-roulette.html, named config.LIGHTNING_ROULETTE_NAME);
+                          its game server is activity/lightning_roulette.py
+  GET  /ws/lightning      the lightning roulette connection (one shared wheel per server)
   GET  /static/...        scripts, styles and the vendored Discord Embedded App SDK
   GET  /api/config        public settings the page needs (the application's client id)
   POST /api/token         exchanges the OAuth2 code from the SDK for an access token and a game session
@@ -35,6 +38,7 @@ betting -> Boost Reel -> spin -> result -> bonus round (when a bonus segment win
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -55,6 +59,7 @@ from activity.banger import BangerHub
 from activity.blackjack import BlackjackHub
 from activity.heist import HeistHub
 from activity.roulette import RouletteHub
+from activity.lightning_roulette import LightningHub
 from activity.pagemeta import PageCache
 from activity.poker import PokerHub
 from activity.reef import ReefHub
@@ -74,7 +79,7 @@ GAME = "spinfrenzy"   # name used in the game log, /stats and /serverstats
 SESSION_TTL = 12 * 60 * 60
 START_GAME_TTL = 120         # how long a "/casino game:..." launch waits for the menu to open that game
 GAME_PAGES = {"spinfrenzy": "/spinfrenzy", "bangerbash": "/bangerbash", "poker": "/poker",
-              "blackjack": "/blackjack", "roulette": "/roulette",
+              "blackjack": "/blackjack", "roulette": "/roulette", "lightning": "/lightning",
               **({"reefrush": "/reefrush"} if config.REEF_RUSH_ENABLED else {}),
               **({"raccoonheist": "/raccoonheist"} if config.RACCOON_HEIST_ENABLED else {})}
 IDLE_SHUTDOWN = 120          # an instance with nobody connected stops after this many seconds
@@ -566,6 +571,7 @@ class ActivityServer:
         self.reef = ReefHub(self)
         self.heist = HeistHub(self)
         self.roulette = RouletteHub(self)
+        self.lightning = LightningHub(self)
         self.start_with: dict[int, tuple[str, float]] = {}   # user id -> (game page, expiry): see want_game
         self.instance_guilds: dict[str, tuple[int | None, float]] = {}   # instance id -> (guild id, expiry)
         self.token_calls: dict[str, deque] = {}   # address ("" = everyone) -> times of recent sign-ins
@@ -594,6 +600,8 @@ class ActivityServer:
             web.get("/ws/blackjack", self.blackjack.websocket),
             web.get("/roulette", self.roulette_page),
             web.get("/ws/roulette", self.roulette.websocket),
+            web.get("/lightning", self.lightning_page),
+            web.get("/ws/lightning", self.lightning.websocket),
             web.get("/api/config", self.api_config),
             web.post("/api/token", self.api_token),
             web.post("/api/start-game", self.api_start_game),
@@ -624,6 +632,7 @@ class ActivityServer:
         await self.reef.stop()
         await self.heist.stop()
         await self.roulette.stop()
+        await self.lightning.stop()
         for inst in list(self.instances.values()):
             if inst.task:
                 inst.task.cancel()
@@ -682,10 +691,16 @@ class ActivityServer:
     async def roulette_page(self, request: web.Request) -> web.StreamResponse:
         return self.html_page("roulette.html", "/roulette")
 
+    async def lightning_page(self, request: web.Request) -> web.StreamResponse:
+        page = self.pages.get("lightning-roulette.html", "/lightning")
+        return web.Response(text=page.replace("{{name}}", html.escape(config.LIGHTNING_ROULETTE_NAME)),
+                            content_type="text/html")
+
     async def api_config(self, request: web.Request) -> web.Response:
         s = self.settings
         return web.json_response({"client_id": str(self.client_id() or ""), "dev": bool(self.dev_guild_id),
                                   "min_bet": s.min_bet, "max_bet": s.max_bet, "games": list(GAME_PAGES),
+                                  "names": {"lightning": config.LIGHTNING_ROULETTE_NAME},
                                   "web_login": self.web is not None})
 
     def sign_in_allowed(self, request: web.Request) -> bool:

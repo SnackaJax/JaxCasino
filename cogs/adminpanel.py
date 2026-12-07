@@ -56,6 +56,10 @@ class BotDirectory:
             server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
             if server is not None:
                 await server.roulette.set_setting(guild_id, key, value)
+        elif key.startswith("lightning_"):
+            server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
+            if server is not None:
+                await server.lightning.set_setting(guild_id, key, value)
 
     def _casino(self):
         return getattr(self.bot.get_cog("SpinFrenzy"), "server", None)   # activity.server.ActivityServer

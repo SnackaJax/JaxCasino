@@ -74,6 +74,9 @@ REEF_BUYS = os.getenv("REEF_BUYS", "1").strip().lower() not in ("0", "false", "n
 RACCOON_HEIST_ENABLED = os.getenv("RACCOON_HEIST_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 HEIST_RTP = min(max(_float("HEIST_RTP", 0.99), 0.5), 1.2)
 HEIST_BUYS = os.getenv("HEIST_BUYS", "1").strip().lower() not in ("0", "false", "no", "off")
+# The name players see for lightning roulette (the live roulette where struck numbers pay up to 500x): its page,
+# lobby card, /casino option and stats all use this.
+LIGHTNING_ROULETTE_NAME = (os.getenv("LIGHTNING_ROULETTE_NAME", "").strip() or "Storm Roulette")[:40]
 
 LOTTERY_TICKET_PRICE = _int("LOTTERY_TICKET_PRICE", 100)
 LOTTERY_INTERVAL = _int("LOTTERY_INTERVAL_HOURS", 24) * 60 * 60

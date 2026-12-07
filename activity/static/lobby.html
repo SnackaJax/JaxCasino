@@ -90,6 +90,11 @@
       box-shadow: 0 1px 3px rgba(0,0,0,.6); }
     @keyframes roul { to { transform: rotate(-360deg); } }
     @media (prefers-reduced-motion: reduce) { .mini-roul { animation: none; } }
+    .lt { background: radial-gradient(ellipse at 50% 30%, #34489a, #0a1233); border-color: #24306b; }
+    .lt:hover { box-shadow: 0 0 30px rgba(143, 233, 255, .55); }
+    .lt .name { font-family: "Cinzel", Georgia, serif; font-weight: 900; color: #e9fbff; }
+    .lt .art { position: relative; }
+    .lt .bolt { position: absolute; top: 4%; left: 50%; height: 62%; transform: translateX(-10%); filter: drop-shadow(0 0 6px #8fe9ff); }
     .rh { background: radial-gradient(ellipse at 50% 25%, #2b3350, #0d0f1c 75%); border-color: #f2c14e; }
     .rh:hover { box-shadow: 0 0 30px rgba(242, 193, 78, .6); }
     .rh .name { color: #f2c14e; text-shadow: 0 2px 0 #3a2a08, 0 0 14px rgba(242, 193, 78, .45); }
@@ -176,6 +181,12 @@
         <div class="art"><div class="mini-roul" aria-hidden="true"></div></div>
         <div class="name">Roulette</div>
         <div class="desc">One live wheel for the server · see everyone's chips</div>
+      </button>
+      <button class="card lt hidden" data-go="/lightning" id="lightningCard">
+        <div class="art"><div class="mini-roul" aria-hidden="true"></div>
+          <svg class="bolt" viewBox="0 0 24 40" aria-hidden="true"><path d="M14 0 3 22h8l-4 18 14-25h-8l5-15z" fill="#ffd34d" stroke="#fff6c8" stroke-width="1"/></svg></div>
+        <div class="name" id="lightningName">Roulette</div>
+        <div class="desc">Struck numbers pay up to 500x · one wheel for the server</div>
       </button>
       <button class="card bj" data-go="/blackjack">
         <div class="art"><div class="mini-cards"><span>A<b>♠</b></span><span class="r">J<b>♦</b></span><i class="chip21">21</i></div></div>
@@ -292,6 +303,10 @@
       // games that are still being built stay hidden until the server switches them on
       if ((auth.cfg && auth.cfg.games || []).includes('reefrush')) document.getElementById('reefCard').classList.remove('hidden');
       if ((auth.cfg && auth.cfg.games || []).includes('raccoonheist')) document.getElementById('heistCard').classList.remove('hidden');
+      if ((auth.cfg && auth.cfg.games || []).includes('lightning')) {
+        document.getElementById('lightningName').textContent = (auth.cfg.names || {}).lightning || 'Storm Roulette';
+        document.getElementById('lightningCard').classList.remove('hidden');
+      }
       document.getElementById('cards').classList.remove('hidden');
       // launched with a game's own command (/bangerbash)? then go straight to that game
       fetch('/api/start-game', { method: 'POST', headers: { 'Content-Type': 'application/json' },

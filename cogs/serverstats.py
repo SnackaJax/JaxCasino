@@ -23,7 +23,7 @@ GAME_NAMES = {
     "tower": "Tower", "videopoker": "Video poker", "duel": "Duels", "horserace": "Horse racing",
     "lottery": "Lottery", "poker": "Poker", "cockfight": "Cockfight", "bangerbash": "Banger Bash", "reefrush": "Reef Rush",
     "raccoonheist": "Raccoon Heist",
-    "spinfrenzy": "Spin Frenzy",
+    "spinfrenzy": "Spin Frenzy", "lightning": config.LIGHTNING_ROULETTE_NAME,
 }
 # key: (button label, header label, seconds back or 0 for all time, days in the per-day chart)
 PERIODS = {

@@ -2,6 +2,7 @@ import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { api, SIGNED_OUT, type Session } from "@/app/api"
+import { setGameNames } from "@/app/format"
 import { Login } from "@/app/login"
 import { Shell } from "@/app/shell"
 
@@ -37,5 +38,6 @@ export default function App() {
   }
   if (!session.data?.authenticated)
     return <Login discord={!!session.data?.discord} password={session.data?.password !== false} />
+  setGameNames(session.data.game_names)
   return <Shell session={session.data} />
 }

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>{{name}} · JaxCasino</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="/static/roulette.css">
+  <link rel="stylesheet" href="/static/lightning-roulette.css">
+</head>
+<body class="lightning">
+  <div id="app">
+    <header class="top">
+      <button class="icon-btn" id="gamesBtn" title="All games" aria-label="All games">☰</button>
+      <div class="logo"><i>⚡</i> {{name}}</div>
+      <div class="crumb" id="crumb"></div>
+      <div class="top-right">
+        <button class="icon-btn hidden" id="chatBtn" title="Chat" aria-label="Chat" aria-expanded="false">💬</button>
+        <button class="icon-btn hidden" id="voiceBtn" title="Dealer's voice on/off" aria-label="Dealer's voice on/off">🗣</button>
+        <button class="icon-btn" id="muteBtn" title="Sound on/off" aria-label="Sound on/off" aria-pressed="false">🔇</button>
+        <button class="icon-btn" id="infoBtn" title="How to play" aria-label="How to play">?</button>
+        <div class="balance"><span class="coin-dot"></span><span id="balance">–</span></div>
+      </div>
+    </header>
+
+    <main class="stage" id="stage">
+      <div class="whcol">
+        <div class="thumb" id="thumb"></div>
+        <div class="side">
+          <div class="timer">
+            <svg class="ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="none" stroke="#24324a" stroke-width="5"/>
+              <circle id="ringArc" cx="22" cy="22" r="19" fill="none" stroke="#e8bd57" stroke-width="5" stroke-linecap="round" transform="rotate(-90 22 22)" stroke-dasharray="119.4" stroke-dashoffset="0"/>
+              <text id="ringNum" x="22" y="23" text-anchor="middle" dominant-baseline="central" fill="#fff" font-weight="800" font-size="14" font-family="Manrope">–</text></svg>
+            <div class="ttext" id="ttext"><b>Place your bets</b>the clock starts with the first chip</div>
+          </div>
+          <div class="hist" id="hist" aria-label="Last numbers"></div>
+          <div class="feed" id="feed" aria-live="polite"></div>
+          <div class="rules" id="rules"></div>
+        </div>
+      </div>
+      <div class="bdarea" id="bdarea"><div class="bwrap" id="bwrap"></div><div class="pnl" id="pnl"></div></div>
+      <div class="rail" id="rail"></div>
+      <div class="ctrl">
+        <div class="seg" id="segTab" role="tablist" aria-label="Bets"><button data-v="board" class="on">Board</button><button data-v="race">Racetrack</button><button data-v="spec">Special bets</button></div>
+        <div class="chiprow" id="chiprow" role="radiogroup" aria-label="Chip value"></div>
+        <div class="btnrow">
+          <button class="btn" id="undoBtn">Undo</button>
+          <button class="btn" id="clearBtn">Clear</button>
+          <button class="btn" id="rebetBtn">Rebet</button>
+          <button class="btn" id="dblBtn">×2</button>
+          <button class="btn" id="viewBtn" title="Whose chips the board shows">Everyone</button>
+        </div>
+        <div class="mybet" id="mybet">Your bet <b>0</b></div>
+      </div>
+      <div class="dim"></div>
+      <svg class="wheel instant" id="wheel" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+      <div class="banner" id="banner"></div>
+      <div class="tip" id="tip"></div>
+    </main>
+
+    <div class="chat-panel hidden" id="chatPanel" role="dialog" aria-label="Chat">
+      <div class="chat-log hidden" id="chatLog" aria-live="polite"></div>
+      <form class="chat-type" id="chatForm" autocomplete="off">
+        <input id="chatInput" type="text" maxlength="120" placeholder="Say something…" enterkeyhint="send" aria-label="Chat message">
+        <button type="submit">Send</button>
+      </form>
+      <div class="chat-emotes" id="chatEmotes"></div>
+      <div class="chat-phrases" id="chatPhrases"></div>
+    </div>
+    <div class="toast hidden" id="toast" role="status"></div>
+    <div class="overlay" id="loading"><div class="spinner"></div><div id="loadingText">Connecting…</div></div>
+  </div>
+
+  <div class="modal hidden" id="modal">
+    <div class="modal-card">
+      <button class="icon-btn modal-close" id="modalClose" aria-label="Close">✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="/static/crux.js"></script>
+  <script type="module" src="/static/lightning-roulette.js"></script>
+</body>
+</html>

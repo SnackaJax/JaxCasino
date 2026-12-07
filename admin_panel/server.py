@@ -68,6 +68,7 @@ from typing import Any, Awaitable, Callable, Protocol
 import aiohttp
 from aiohttp import web
 
+import config
 from admin_panel import insights, queries
 from database import Database
 from utils import bignum
@@ -97,11 +98,14 @@ MAX_NOTE = 200
 # bj_double_side: blackjack in the Activity pays side bet wins out, then doubles them (activity/blackjack.py).
 # roulette_la_partage / roulette_max_win: live roulette's La Partage switch and the most one spot can win
 # (activity/roulette.py; keep the default in step with its DEFAULT_MAX_WIN).
+# lightning_la_partage: the same switch for lightning roulette (activity/lightning_roulette.py).
 GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets"),
                                              "roulette_la_partage": (False, "Roulette La Partage"),
-                                             "roulette_max_win": (35_000_000_000, "Roulette payout limit per spot")}
+                                             "roulette_max_win": (35_000_000_000, "Roulette payout limit per spot"),
+                                             "lightning_la_partage": (False, "Lightning roulette La Partage")}
 # Messages to the open casino games (the messages page): the games, as activity/server.py's GAMES calls them
-MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "roulette": "Roulette", "poker": "Poker",
+MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "roulette": "Roulette",
+                 "lightning": config.LIGHTNING_ROULETTE_NAME, "poker": "Poker",
                  "banger": "Banger Bash",
                  "reef": "Reef Rush", "heist": "Raccoon Heist"}
 MESSAGE_MAX = 300           # characters
@@ -281,6 +285,8 @@ class AdminPanel:
         ok = self.valid_session(request.cookies.get(COOKIE))
         out = {"authenticated": ok, "discord": self.discord_ready(), "password": self.password_allowed(request),
                "away": via_proxy(request)}
+        if ok:
+            out["game_names"] = {"lightning": config.LIGHTNING_ROULETTE_NAME}   # names set in .env
         return json_response(out)
 
     async def login(self, request: web.Request) -> web.Response:

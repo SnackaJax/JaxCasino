@@ -89,6 +89,23 @@ export const GAME_NAMES: Record<string, string> = {
   reefrush: "Reef Rush",
   raccoonheist: "Raccoon Heist",
   spinfrenzy: "Spin Frenzy",
+  lightning: "Storm Roulette",
+}
+// Names set in the bot's .env (LIGHTNING_ROULETTE_NAME), from GET /api/session. They're remembered for the next load,
+// because some lists (the activity page's filters) are made when the page loads.
+try {
+  Object.assign(GAME_NAMES, JSON.parse(localStorage.getItem("game-names") || "{}"))
+} catch {
+  /* storage blocked */
+}
+export function setGameNames(names: Record<string, string> | undefined) {
+  if (!names) return
+  Object.assign(GAME_NAMES, names)
+  try {
+    localStorage.setItem("game-names", JSON.stringify(names))
+  } catch {
+    /* storage blocked */
+  }
 }
 export const gameName = (key: string | null | undefined) => (key ? GAME_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1) : "Unknown")
 

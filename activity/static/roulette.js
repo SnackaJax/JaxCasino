@@ -12,6 +12,10 @@ configure({ key: 'roulette-voice', audio: { decodeAudio, playBuffer } });
 linkMute(isMuted);
 
 const $ = (id) => document.getElementById(id);
+// A variant of the game sets these before the first message arrives (lightning-roulette.js: activity/lightning_roulette.py):
+// ws (its websocket path), state(m), phase(phase, joining, prev), render(), timer(html), back(spot, stake, number),
+// rules() and info(). Plain roulette sets none.
+export const hooks = {};
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 {
   const p = new URLSearchParams(location.search);
@@ -96,7 +100,7 @@ async function boot() {
 }
 function connect() {
   loading('Taking a seat at the wheel…');
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/roulette`);
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${hooks.ws || 'roulette'}`);
   ws.onopen = () => { retry = 0; ws.send(JSON.stringify({ type: 'join', session, ...joinInfo })); };
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   ws.onclose = () => {
@@ -186,6 +190,7 @@ function buildBoard() {
   w.innerHTML = `${h}<div class="chips" id="chips"></div>`;
   layout(); renderChips();
   if (G.phase === 'payout' && G.spin) markResult(false);
+  hooks.render?.();
 }
 function layout() {
   const a = $('bdarea'), w = $('bwrap'); const pad = portrait ? 18 : 26;
@@ -421,7 +426,7 @@ function renderRail() {
 function renderHist() { $('hist').innerHTML = G.history.map((n) => `<span class="hn ${colOf(n)}" title="${n} ${colName(n)}">${n}</span>`).join(''); }
 function renderRules() {
   const straight = G.max_win ? short(Math.floor(G.max_win / 35)) : null;
-  $('rules').innerHTML = `European, single zero${G.la_partage ? ' · <b>La Partage</b>' : ''}${straight ? ` · straight up to ${straight}` : ''}`;
+  $('rules').innerHTML = `European, single zero${G.la_partage ? ' · <b>La Partage</b>' : ''}${straight ? ` · straight up to ${straight}` : ''}${hooks.rules ? hooks.rules() : ''}`;
   $('crumb').textContent = `Round ${fmt(G.round)}`;
 }
 function updateTimer() {
@@ -434,8 +439,9 @@ function updateTimer() {
       text = `<b>Place your bets</b>closes in ${Math.ceil(left)} s`;
       arc.setAttribute('stroke', left < 5 ? '#ff6b6b' : '#e8bd57');
     } else { text = '<b>Place your bets</b>the clock starts with the first chip'; arc.setAttribute('stroke', '#e8bd57'); }
-  } else if (G.phase === 'closed' || G.phase === 'spin') { f = 0; text = '<b>No more bets</b>the ball is spinning'; }
+  } else if (G.phase === 'closed' || G.phase === 'storm' || G.phase === 'spin') { f = 0; text = '<b>No more bets</b>the ball is spinning'; }
   else { f = 0; const n = G.spin?.result; text = n == null ? '' : `<b>${n} ${colName(n)}</b>${G.phase === 'payout' ? 'paying out' : 'the ball has landed'}`; }
+  if (hooks.timer) text = hooks.timer(text);
   arc.setAttribute('stroke-dashoffset', (119.4 * (1 - f)).toFixed(1));
   $('ringNum').textContent = num_;
   if ($('ttext').innerHTML !== text) $('ttext').innerHTML = text;
@@ -449,6 +455,7 @@ function applyState(m) {
     wins: m.wins || {}, big: m.big || null, la_partage: !!m.la_partage, max_win: num(m.max_win) || 0 });
   G.players = new Map((m.players || []).map((p) => [p.id, p]));
   G.bets = m.bets || {};
+  hooks.state?.(m);
   haveState = true;
   if (first) { checkPortrait(); renderChipRow(); }
   renderHist(); renderRules(); renderRail();
@@ -459,6 +466,7 @@ function applyState(m) {
   }
   if (!pendingFly) renderChips();
   updateTimer();
+  hooks.render?.();
 }
 function enterPhase(phase, joining, prev) {
   const stage = $('stage');
@@ -478,6 +486,7 @@ function enterPhase(phase, joining, prev) {
     stage.classList.remove('spin'); placeWheel(joining);
     if (G.spin) { spinDone(G.spin.result); markResult(!joining); }
   }
+  hooks.phase?.(phase, joining, prev);
 }
 function showResult(joining) {
   const n = G.spin?.result; if (n == null) return;
@@ -505,7 +514,7 @@ function markResult(animate) {
     const mine = myBets(); let won = 0;
     for (const [k, v] of Object.entries(mine)) {
       if (!BY[k] || !BY[k].nums.includes(n)) continue;
-      const back = num(v) * ((W?.pays?.[k] ?? 0) + 1); won += back;
+      const back = hooks.back ? hooks.back(k, v, n) : num(v) * ((W?.pays?.[k] ?? 0) + 1); won += back;
       const q = spotXY(k), l = document.createElement('div'); l.className = 'winlbl';
       l.style.left = `${q.lx}px`; l.style.top = `${q.ly}px`; l.textContent = `+${short(back)}`; $('bwrap').append(l);
     }
@@ -784,6 +793,7 @@ function drawRT() {
   const lab = (id, t, x) => { const [X, Y] = mp(x, cy); return `<text class="lab" x="${X.toFixed(0)}" y="${Y.toFixed(0)}" style="cursor:pointer;pointer-events:auto" data-sp="${id}">${t}</text>`; };
   if (Wd >= 300) h += lab('voisins', 'Voisins', lx + rr * 0.3) + lab('orph', 'Orphelins', (lx + rx) / 2) + lab('tiers', 'Tiers', rx - rr * 0.3);
   rt.innerHTML = h;
+  hooks.render?.();
 }
 
 // ------------------------------------------------------------------ chat
@@ -845,6 +855,7 @@ function updateVoiceBtn() {
 $('voiceBtn').addEventListener('click', () => { unlock(); setVoiceOn(!voiceOn()); updateVoiceBtn(); });
 $('gamesBtn').addEventListener('click', () => go('/'));
 $('infoBtn').addEventListener('click', () => {
+  if (hooks.info) { modal(hooks.info()); return; }
   const pays = [['Straight up', 'one number', 35], ['Split', 'the line between two numbers', 17], ['Street', 'the outer edge of a row of three', 11],
     ['Trio', '0 with 1·2 or 2·3', 11], ['Corner', 'where four numbers meet', 8], ['First four', 'the bottom corner of 0 and 1', 8],
     ['Six line', 'the outer edge between two streets', 5], ['Column, dozen', 'a 2:1 box, or 1st/2nd/3rd 12', 2],
@@ -858,6 +869,9 @@ $('infoBtn').addEventListener('click', () => {
     <p>Every bet returns 97.3% over time.${G.la_partage ? ' <b>La Partage is on:</b> an even-money bet gets half its stake back when the ball lands on zero.' : ''}${straight ? ` One spot can win at most ${short(G.max_win)}, so a straight up takes up to ${straight}.` : ''}</p>
     <p>Undo takes back your last chips (a whole special bet at once), Clear takes back all of them, Rebet repeats last round's bet and ×2 doubles what you have down. Chips stay in play if you close the game.</p>`);
 });
+
+// ------------------------------------------------------------------ for a variant (see hooks)
+export { G, BY, ORDER, STEP, colOf, colName, pol, spotXY, banner, short, myBets, serverNow, W, myId };
 
 // ------------------------------------------------------------------ start
 drawWheel();

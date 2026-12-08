@@ -7,39 +7,125 @@ import config
 from utils.economy import BetError, fmt, parse_amount, send_error
 from utils.restart import send_panel
 from utils.bignum import credits_text
+from utils.checks import is_admin
+from utils.views import BaseView
 
-HELP_TEXT = {
-    "💰 Economy": (
-        "`/balance` · `/claim` · `/pay` · `/leaderboard` · `/stats` · `/resetstats` · `/serverstats`\n"
-        "`/shop` · `/buy` — spend credits on a chicken, voice disconnects, mutes, deafens, timeouts, nicknames "
-        "or a secret random kick\n"
-        f"Broke? Press the restart button for {credits_text(config.RESTART_AMOUNT)} credits (or use `/restart`)."
-    ),
-    "⚡ Instant games": (
-        "`/coinflip` — heads or tails\n"
-        "`/dice` — roll over/under a target\n"
-        "`/roulette` — European roulette\n"
-        "`/wheel` — wheel of fortune\n"
-        "`/cockfight` — bet on your chicken (`/buy chicken`); it gets stronger with every win"
-    ),
-    "🎮 Button games": (
-        "`/blackjack` — hit, stand, double, split\n"
-        "`/higherlower` — guess the next card, cash out any time\n"
-        "`/mines` — avoid the mines, cash out any time\n"
-        "`/crash` — cash out before it crashes\n"
-        "`/tower` — climb floors, avoid the traps\n"
-        "`/videopoker` — Jacks or Better\n"
-        "`/slots` — Cosmic Lab: 6×4 reels, 20 lines, free spins with sticky wilds (`/paytable`)"
-    ),
-    "👥 Multiplayer": (
-        "`/duel` — challenge someone (coinflip, dice, RPS)\n"
-        "`/horserace` — open a race everyone can bet on\n"
-        "`/lottery buy` · `/lottery info` — shared jackpot\n"
-        "`/poker create` — Texas Hold'em table in this channel\n"
-        "`/casino` — the casino inside Discord: Spin Frenzy (live wheel show), Banger Bash (barbecue slot, "
-        "`/bangerbash-paytable`) and poker tables. Pick a game to jump straight in"
-    ),
+# /help: a home page with the common commands, and a dropdown with every category. Each line takes its text from
+# the registered command itself, so descriptions stay current. A command that isn't loaded (switched off) is left
+# out, and any command not sorted into a page below shows up on "More commands", so new ones are never missing.
+HELP_HOME = ["casino", "claim", "balance", "blackjack", "slots", "pay", "leaderboard", "stats", "shop", "restart"]
+HELP_PAGES = {   # key: (emoji, title, short text under the title, commands)
+    "economy": ("💰", "Money & stats", "Your credits, paying others and the stats pages.",
+                ["balance", "claim", "restart", "pay", "leaderboard", "stats", "resetstats", "serverstats", "crux"]),
+    "casino": ("🎰", "The casino (/casino)", None, ["casino"]),
+    "instant": ("⚡", "Instant games", "One command, one result.",
+                ["coinflip", "dice", "roulette", "wheel", "cockfight", "chicken"]),
+    "buttons": ("🃏", "Card & button games", "Games you play with buttons: cash out whenever you like.",
+                ["blackjack", "higherlower", "videopoker", "mines", "crash", "tower", "slots", "paytable",
+                 "bangerbash", "bangerbash-paytable"]),
+    "multi": ("👥", "Multiplayer", "Play against or alongside other players.",
+              ["duel", "horserace", "lottery buy", "lottery info", "poker create", "poker leave", "poker close"]),
+    "shop": ("🛒", "Shop", "Spend credits on a fighting chicken or on (harmless) mischief.",
+             ["shop", "buy chicken", "buy disconnect", "buy mute", "buy deafen", "buy timeout", "buy nickname",
+              "buy random-kick"]),
 }
+# admin-only pages: every subcommand of these groups is listed, plus the extra commands
+HELP_ADMIN_GROUPS = ["admin", "config"]
+HELP_ADMIN_EXTRA = ["lottery draw"]
+
+
+def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Command]:
+    """Every runnable command by its full name ("lottery buy"), from the bot's command tree."""
+    out = {}
+
+    def walk(cmd):
+        if isinstance(cmd, app_commands.Group):
+            for sub in cmd.commands:
+                walk(sub)
+        elif isinstance(cmd, app_commands.Command):
+            out[cmd.qualified_name] = cmd
+
+    for cmd in tree.get_commands():
+        walk(cmd)
+    return out
+
+
+class HelpView(BaseView):
+    """The /help message: a dropdown that switches between the pages (only the player who asked sees it)."""
+
+    def __init__(self, bot, interaction: discord.Interaction, admin: bool):
+        super().__init__(timeout=14 * 60)   # an ephemeral reply can be edited for 15 minutes
+        self.bot = bot
+        self.interaction = interaction
+        self.cmds = _help_commands(bot.tree)
+        self.ids = getattr(bot, "command_ids", {})
+        self.pages = {k: v for k, v in HELP_PAGES.items() if any(c in self.cmds for c in v[3])}
+        listed = set(HELP_HOME).union(*(v[3] for v in HELP_PAGES.values()), HELP_ADMIN_EXTRA, {"help"})
+        self.other = sorted(n for n in self.cmds
+                            if n not in listed and n.split(" ")[0] not in HELP_ADMIN_GROUPS)
+        self.admin = admin
+        options = [discord.SelectOption(label="Common commands", value="home", emoji="⭐", default=True)]
+        options += [discord.SelectOption(label=title, value=key, emoji=emoji)
+                    for key, (emoji, title, _, _) in self.pages.items()]
+        if self.other:
+            options.append(discord.SelectOption(label="More commands", value="other", emoji="🧩"))
+        if admin:
+            options.append(discord.SelectOption(label="Admin", value="admin", emoji="🛡️"))
+        self.menu = discord.ui.Select(placeholder="Pick a category", options=options)
+        self.menu.callback = self.picked
+        self.add_item(self.menu)
+
+    def line(self, name: str) -> str | None:
+        cmd = self.cmds.get(name)
+        if cmd is None:
+            return None
+        root = name.split(" ")[0]
+        link = f"</{name}:{self.ids[root]}>" if root in self.ids else f"`/{name}`"
+        return f"{link} — {cmd.description}"
+
+    def lines(self, names) -> str:
+        return "\n".join(filter(None, (self.line(n) for n in names)))
+
+    def page(self, key: str) -> discord.Embed:
+        embed = discord.Embed(color=discord.Color.purple())
+        embed.set_footer(text="Pick a category in the menu below · Click a command to use it")
+        if key == "home":
+            embed.title = "🎰 JaxCasino — common commands"
+            embed.description = (
+                f"New players start with {fmt(config.STARTING_BALANCE)}. "
+                f"Minimum bet is {fmt(config.MIN_BET)}. Bet any whole amount (like `1234`), "
+                f"or use a shortcut: `2.5k`, `1m`, `half`, `all`.\n"
+                f"Broke? `/restart` gives you {fmt(config.RESTART_AMOUNT)}.\n\n" + self.lines(HELP_HOME))
+        elif key == "other":
+            embed.title = "🧩 More commands"
+            embed.description = self.lines(self.other)
+        elif key == "admin":
+            embed.title = "🛡️ Admin"
+            names = [n for n in self.cmds if n.split(" ")[0] in HELP_ADMIN_GROUPS] + HELP_ADMIN_EXTRA
+            embed.description = "Only admins can use these.\n\n" + self.lines(names)
+        else:
+            emoji, title, text, names = self.pages[key]
+            if key == "casino":
+                from cogs.spinfrenzy import GAMES
+                text = ("The casino inside Discord. Join a voice channel and open it with `/casino`, or pick a "
+                        "game to jump straight in. Games: " + ", ".join(GAMES.values()) + ".")
+            embed.title = f"{emoji} {title}"
+            embed.description = (f"{text}\n\n" if text else "") + self.lines(names)
+        if len(embed.description) > 4096:
+            embed.description = embed.description[:4093] + "…"
+        return embed
+
+    async def picked(self, interaction: discord.Interaction) -> None:
+        key = self.menu.values[0]
+        for option in self.menu.options:
+            option.default = option.value == key
+        await interaction.response.edit_message(embed=self.page(key), view=self)
+
+    async def on_timeout(self):
+        try:
+            await self.interaction.edit_original_response(view=None)
+        except discord.HTTPException:
+            pass
 
 
 class Economy(commands.Cog):
@@ -113,21 +199,10 @@ class Economy(commands.Cog):
 
     # /stats lives in cogs/playerstats.py (balance graph and stats per period).
 
-    @app_commands.command(name="help", description="List all games and commands.")
+    @app_commands.command(name="help", description="All games and commands, by category.")
     async def help(self, interaction: discord.Interaction):
-        embed = discord.Embed(
-            title="🎰 JaxCasino",
-            description=(
-                f"New players start with {fmt(config.STARTING_BALANCE)}. "
-                f"Minimum bet is {fmt(config.MIN_BET)}. Bet any whole amount (like `1234`), "
-                f"or use a shortcut: `2.5k`, `1m`, `half`, `all`."
-            ),
-            color=discord.Color.purple(),
-        )
-        for name, value in HELP_TEXT.items():
-            embed.add_field(name=name, value=value, inline=False)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
+        view = HelpView(self.bot, interaction, await is_admin(self.bot, interaction.user, interaction.guild))
+        await interaction.response.send_message(embed=view.page("home"), view=view, ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Economy(bot))

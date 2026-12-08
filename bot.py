@@ -172,6 +172,7 @@ class JaxCasino(commands.Bot):
         else:
             synced = await self.tree.sync()
             log.info("Synced %d global commands (may take up to an hour to appear).", len(synced))
+        self.command_ids = {c.name: c.id for c in synced}   # for clickable command links (/help)
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (%s)", self.user, self.user.id)

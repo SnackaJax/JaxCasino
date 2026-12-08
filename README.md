@@ -141,7 +141,7 @@ It only listens on this machine (`127.0.0.1`; in Docker the port is published on
 | `/leaderboard` | The richest players |
 | `/stats [user] [period]` | A player's balance over time as a graph: change and % change, peak and low, biggest drop, where the change came from (games, claims, restarts, shop…) and profit per game. Opens on the last 24 hours; buttons switch between 24 hours, 7 days, 30 days and all time |
 | `/serverstats [period]` | Server-wide stats page: total wagered and paid out, house profit, wagers per game, daily volume, busiest hours, biggest wins and losses, and the economy. Opens on the last 24 hours; buttons switch between 24 hours, 7 days, 30 days and all time |
-| `/help` | List all games |
+| `/help` | All games and commands by category, with a dropdown (common commands first) |
 
 ### Shop
 `/shop` shows the items and this server's prices (only you see it). Buy with `/buy`:

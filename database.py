@@ -1,5 +1,6 @@
 """SQLite storage for balances, stats, settings, escrowed bets and the lottery."""
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -231,6 +232,14 @@ class Database:
         self.path = path
         self.conn: aiosqlite.Connection | None = None
         self.lock = asyncio.Lock()
+        # Extensions that keep their own per-player state and must be cleared by an economy reset too. Each is an
+        # object with:
+        #   reset_locks()            an async context manager, entered before self.lock (the extension's own locks)
+        #   reset_preview(gid)       -> list of sentences for the panel's confirmation ("12 players' X go too")
+        #   reset_rows(gid, now)     -> list of sentences for the result; runs inside the reset's transaction while
+        #                            self.lock is held, so it must not take self.lock or commit
+        #   reset_done(gid)          after the commit, still inside reset_locks(): bring in-memory state in line
+        self.reset_hooks: list = []
 
     async def connect(self) -> None:
         # bignum.Connection adds the exact money functions; money_row turns big amounts (stored as text) into ints
@@ -533,38 +542,52 @@ class Database:
     async def reset_economy(self, guild_id: int, note: str = "Economy reset") -> dict:
         """The admin panel's economy reset: every player in the server gets exactly the starting balance, in one
         transaction, and its time is kept in the 'economy_reset' setting. Each changed balance is logged like a panel edit (money_log kind 'admin', admin_log action 'set'
-        with `note`); balance_log fills itself through its trigger. Refused while credits are in escrow, because the
+        with `note`); balance_log fills itself through its trigger. The reset_hooks clear their per-player state
+        in the same transaction. Refused while credits are in escrow, because the
         game holding them would pay out on top of the reset balance when it ends: returns {"in_play": rows} then.
-        Otherwise returns {"players", "changed", "starting_balance", "before", "after"} (before/after: credits held)."""
+        Otherwise returns {"players", "changed", "starting_balance", "before", "after", "also"} (before/after:
+        credits held; also: the hooks' sentences on what else was cleared)."""
         start = config.STARTING_BALANCE
-        async with self.lock:
-            busy = await self.in_play(guild_id)
-            if busy:
-                return {"in_play": busy}
-            cur = await self.conn.execute("SELECT user_id, balance FROM users WHERE guild_id=?", (guild_id,))
-            rows = await cur.fetchall()
-            changed = [r for r in rows if r["balance"] != start]
-            now = time.time()
-            try:
-                await self.conn.execute("UPDATE users SET balance=? WHERE guild_id=? AND balance!=?",
-                                        (start, guild_id, start))
-                await self.conn.executemany(
-                    """INSERT INTO money_log (guild_id, user_id, kind, amount, ts, other_id)
-                       VALUES (?, ?, 'admin', ?, ?, NULL)""",
-                    [(guild_id, r["user_id"], start - r["balance"], now) for r in changed])
-                await self.conn.executemany(
-                    """INSERT INTO admin_log (guild_id, user_id, action, amount, before, after, note, ts)
-                       VALUES (?, ?, 'set', ?, ?, ?, ?, ?)""",
-                    [(guild_id, r["user_id"], start, r["balance"], start, note, now) for r in changed])
-                # when it happened, also when no balance changed (the panel's "wagered since reset" starts here)
-                await self.conn.execute("INSERT OR REPLACE INTO settings (guild_id, key, value) VALUES (?, ?, ?)",
-                                        (guild_id, "economy_reset", json.dumps(now)))
-                await self.conn.commit()
-            except Exception:
-                await self.conn.rollback()
-                raise
-            return {"players": len(rows), "changed": len(changed), "starting_balance": start,
-                    "before": sum(r["balance"] for r in rows), "after": start * len(rows)}
+        hooks = list(self.reset_hooks)
+        async with contextlib.AsyncExitStack() as stack:
+            for h in hooks:
+                await stack.enter_async_context(h.reset_locks())
+            async with self.lock:
+                busy = await self.in_play(guild_id)
+                if busy:
+                    return {"in_play": busy}
+                cur = await self.conn.execute("SELECT user_id, balance FROM users WHERE guild_id=?", (guild_id,))
+                rows = await cur.fetchall()
+                changed = [r for r in rows if r["balance"] != start]
+                now = time.time()
+                also: list[str] = []
+                try:
+                    await self.conn.execute("UPDATE users SET balance=? WHERE guild_id=? AND balance!=?",
+                                            (start, guild_id, start))
+                    await self.conn.executemany(
+                        """INSERT INTO money_log (guild_id, user_id, kind, amount, ts, other_id)
+                           VALUES (?, ?, 'admin', ?, ?, NULL)""",
+                        [(guild_id, r["user_id"], start - r["balance"], now) for r in changed])
+                    await self.conn.executemany(
+                        """INSERT INTO admin_log (guild_id, user_id, action, amount, before, after, note, ts)
+                           VALUES (?, ?, 'set', ?, ?, ?, ?, ?)""",
+                        [(guild_id, r["user_id"], start, r["balance"], start, note, now) for r in changed])
+                    for h in hooks:
+                        also += await h.reset_rows(guild_id, now)
+                    # when it happened, also when no balance changed (the panel's "wagered since reset" starts here)
+                    await self.conn.execute("INSERT OR REPLACE INTO settings (guild_id, key, value) VALUES (?, ?, ?)",
+                                            (guild_id, "economy_reset", json.dumps(now)))
+                    await self.conn.commit()
+                except Exception:
+                    await self.conn.rollback()
+                    raise
+            for h in hooks:
+                try:
+                    await h.reset_done(guild_id)
+                except Exception:
+                    log.exception("Economy reset: %r couldn't update its state after the reset", h)
+        return {"players": len(rows), "changed": len(changed), "starting_balance": start,
+                "before": sum(r["balance"] for r in rows), "after": start * len(rows), "also": also}
 
     async def try_debit(self, guild_id: int, user_id: int, amount: int) -> bool:
         """Atomically removes `amount` if the user can afford it."""

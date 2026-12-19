@@ -225,8 +225,11 @@ async def reset_preview(db: Database, guild_id: int) -> dict:
     row = await _one(db, """SELECT COUNT(*) AS players, COALESCE(SUM(balance), 0) AS held,
                                    COALESCE(SUM(balance != ?), 0) AS changed FROM users WHERE guild_id=?""",
                      (start, guild_id))
-    return {"players": row["players"], "changed": row["changed"], "starting_balance": start,
-            "before": row["held"], "after": start * row["players"]}
+    out = {"players": row["players"], "changed": row["changed"], "starting_balance": start,
+           "before": row["held"], "after": start * row["players"], "also": []}
+    for h in db.reset_hooks:          # extensions whose per-player state the reset clears too
+        out["also"] += await h.reset_preview(guild_id)
+    return out
 
 
 async def edits(db: Database, guild_id: int, limit: int = 50) -> list[dict]:

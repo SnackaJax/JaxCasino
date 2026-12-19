@@ -60,6 +60,10 @@ class BotDirectory:
             server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
             if server is not None:
                 await server.lightning.set_setting(guild_id, key, value)
+        elif key.startswith("holdem_"):
+            server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
+            if server is not None:
+                await server.holdem.set_setting(guild_id, key, value)
 
     def _casino(self):
         return getattr(self.bot.get_cog("SpinFrenzy"), "server", None)   # activity.server.ActivityServer

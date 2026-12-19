@@ -100,6 +100,48 @@ export function SettingsPage({ guild }: { guild: Guild }) {
             </CardHeader>
           </Card>
         ) : null}
+        {settings.data ? (
+          <Card>
+            <CardHeader className="flex flex-row items-start justify-between gap-4">
+              <div className="flex flex-col gap-1.5">
+                <CardTitle className="flex items-center gap-2">
+                  Easy Hold'em: AA Bonus
+                  {settings.data.holdem_aa_bonus ? null : <Badge variant="secondary">off</Badge>}
+                </CardTitle>
+                <CardDescription>
+                  The side bet on a pair of aces or better in the player's two cards and the flop (7:1 up to 100:1 for a
+                  royal flush), in /holdem and at the Activity's tables. It returns about 93.7% of what's bet on it.
+                  Switched off, players can't put new AA Bonus bets down; bets already on the felt play this round.
+                </CardDescription>
+              </div>
+              <Switch
+                label="Easy Hold'em AA Bonus"
+                on={!!settings.data.holdem_aa_bonus}
+                busy={change.isPending}
+                onChange={(value) => change.mutate({ key: "holdem_aa_bonus", value })}
+              />
+            </CardHeader>
+            <CardHeader className="flex flex-row items-start justify-between gap-4 pt-0">
+              <div className="flex flex-col gap-1.5">
+                <CardTitle className="flex items-center gap-2">
+                  Easy Hold'em: double side bets
+                  {settings.data.holdem_double_side ? <Badge className="bg-pink-600 text-white">2× on</Badge> : null}
+                </CardTitle>
+                <CardDescription>
+                  AA Bonus wins are paid out as usual and then doubled: 100 on a pair of aces (7:1) comes back as 1,600
+                  instead of 800. That makes the side bet return about 187%, so it's meant for short promotions. It
+                  starts or stops from the next deal.
+                </CardDescription>
+              </div>
+              <Switch
+                label="Easy Hold'em double side bets"
+                on={!!settings.data.holdem_double_side}
+                busy={change.isPending}
+                onChange={(value) => change.mutate({ key: "holdem_double_side", value })}
+              />
+            </CardHeader>
+          </Card>
+        ) : null}
         <EconomyReset guild={guild} />
       </div>
     </div>

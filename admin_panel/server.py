@@ -99,12 +99,17 @@ MAX_NOTE = 200
 # roulette_la_partage / roulette_max_win: live roulette's La Partage switch and the most one spot can win
 # (activity/roulette.py; keep the default in step with its DEFAULT_MAX_WIN).
 # lightning_la_partage: the same switch for lightning roulette (activity/lightning_roulette.py).
+# holdem_aa_bonus / holdem_double_side: Easy Hold'em's AA Bonus side bet can be played, and its wins are paid out,
+# then doubled (/holdem in chat, cogs/holdem.py, and the Activity's tables, activity/holdem.py).
 GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets"),
                                              "roulette_la_partage": (False, "Roulette La Partage"),
                                              "roulette_max_win": (35_000_000_000, "Roulette payout limit per spot"),
-                                             "lightning_la_partage": (False, "Lightning roulette La Partage")}
+                                             "lightning_la_partage": (False, "Lightning roulette La Partage"),
+                                             "holdem_aa_bonus": (True, "Easy Hold'em AA Bonus"),
+                                             "holdem_double_side": (False, "Easy Hold'em double side bets")}
 # Messages to the open casino games (the messages page): the games, as activity/server.py's GAMES calls them
-MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "roulette": "Roulette",
+MESSAGE_GAMES = {"spinfrenzy": "Spin Frenzy", "blackjack": "Blackjack", "holdem": "Easy Hold'em",
+                 "roulette": "Roulette",
                  "lightning": config.LIGHTNING_ROULETTE_NAME, "poker": "Poker",
                  "banger": "Banger Bash",
                  "reef": "Reef Rush", "heist": "Raccoon Heist"}
@@ -679,9 +684,9 @@ class AdminPanel:
         if "in_play" in result:
             return json_response({"error": "Someone has credits in play. Wait until their games end.",
                                       "in_play": self.in_play_list(gid, result["in_play"])}, status=409)
-        log.warning("Admin panel: economy reset in %s: %s players (%s changed) set to %s, credits held %s -> %s",
+        log.warning("Admin panel: economy reset in %s: %s players (%s changed) set to %s, credits held %s -> %s%s",
                     gid, result["players"], result["changed"], result["starting_balance"], result["before"],
-                    result["after"])
+                    result["after"], "".join(f"; {line}" for line in result.get("also", [])))
         return json_response(result)
 
     async def edits(self, request: web.Request) -> web.Response:

@@ -17,6 +17,8 @@ Routes
   GET  /ws/poker          the poker connection (one poker room per server, with its tables)
   GET  /blackjack         the live blackjack page (static/blackjack.html); its game server is activity/blackjack.py
   GET  /ws/blackjack      the blackjack connection (one blackjack room per server, with its tables)
+  GET  /holdem            the Easy Hold'em page (static/holdem.html); its game server is activity/holdem.py
+  GET  /ws/holdem         the Easy Hold'em connection (one room per server, with its tables)
   GET  /roulette          the live roulette page (static/roulette.html); its game server is activity/roulette.py
   GET  /ws/roulette       the roulette connection (one shared wheel per server)
   GET  /lightning         lightning roulette (static/lightning-roulette.html, named config.LIGHTNING_ROULETTE_NAME);
@@ -58,6 +60,7 @@ from activity import engine
 from activity.banger import BangerHub
 from activity.blackjack import BlackjackHub
 from activity.heist import HeistHub
+from activity.holdem import HoldemHub
 from activity.roulette import RouletteHub
 from activity.lightning_roulette import LightningHub
 from activity.pagemeta import PageCache
@@ -79,7 +82,7 @@ GAME = "spinfrenzy"   # name used in the game log, /stats and /serverstats
 SESSION_TTL = 12 * 60 * 60
 START_GAME_TTL = 120         # how long a "/casino game:..." launch waits for the menu to open that game
 GAME_PAGES = {"spinfrenzy": "/spinfrenzy", "bangerbash": "/bangerbash", "poker": "/poker",
-              "blackjack": "/blackjack", "roulette": "/roulette", "lightning": "/lightning",
+              "blackjack": "/blackjack", "holdem": "/holdem", "roulette": "/roulette", "lightning": "/lightning",
               **({"reefrush": "/reefrush"} if config.REEF_RUSH_ENABLED else {}),
               **({"raccoonheist": "/raccoonheist"} if config.RACCOON_HEIST_ENABLED else {})}
 IDLE_SHUTDOWN = 120          # an instance with nobody connected stops after this many seconds
@@ -566,6 +569,7 @@ class ActivityServer:
         self.banger = BangerHub(self)
         self.poker = PokerHub(self)
         self.blackjack = BlackjackHub(self)
+        self.holdem = HoldemHub(self)
         self.voice = DealerVoice(config.DEALER_VOICE_MODEL, config.DEALER_VOICE_NAME)
         self.pages = PageCache(STATIC, config.WEB_LOGIN_URL)   # pages with their link-preview tags
         self.reef = ReefHub(self)
@@ -598,6 +602,8 @@ class ActivityServer:
             web.get("/ws/poker", self.poker.websocket),
             web.get("/blackjack", self.blackjack_page),
             web.get("/ws/blackjack", self.blackjack.websocket),
+            web.get("/holdem", self.holdem_page),
+            web.get("/ws/holdem", self.holdem.websocket),
             web.get("/roulette", self.roulette_page),
             web.get("/ws/roulette", self.roulette.websocket),
             web.get("/lightning", self.lightning_page),
@@ -629,6 +635,7 @@ class ActivityServer:
         await self.banger.stop()
         await self.poker.stop()
         await self.blackjack.stop()
+        await self.holdem.stop()
         await self.reef.stop()
         await self.heist.stop()
         await self.roulette.stop()
@@ -688,6 +695,9 @@ class ActivityServer:
     async def blackjack_page(self, request: web.Request) -> web.StreamResponse:
         return self.html_page("blackjack.html", "/blackjack")
 
+    async def holdem_page(self, request: web.Request) -> web.StreamResponse:
+        return self.html_page("holdem.html", "/holdem")
+
     async def roulette_page(self, request: web.Request) -> web.StreamResponse:
         return self.html_page("roulette.html", "/roulette")
 
@@ -698,8 +708,9 @@ class ActivityServer:
 
     async def api_config(self, request: web.Request) -> web.Response:
         s = self.settings
+        games = list(GAME_PAGES)
         return web.json_response({"client_id": str(self.client_id() or ""), "dev": bool(self.dev_guild_id),
-                                  "min_bet": s.min_bet, "max_bet": s.max_bet, "games": list(GAME_PAGES),
+                                  "min_bet": s.min_bet, "max_bet": s.max_bet, "games": games,
                                   "names": {"lightning": config.LIGHTNING_ROULETTE_NAME},
                                   "web_login": self.web is not None})
 
@@ -956,7 +967,7 @@ class ActivityServer:
                                                                                          dict | None, str | None]:
         """Checks a page's first websocket message: (session, guild id, member, problem). Every game's connection
         comes through here, so this is also where a player's open connections are counted, and remembered with their
-        game (spinfrenzy, blackjack, roulette, poker, banger, reef or heist; the admin panel's MESSAGE_GAMES) for messages
+        game (spinfrenzy, blackjack, holdem, roulette, poker, banger, reef or heist; the admin panel's MESSAGE_GAMES) for messages
         from the admin panel."""
         if not isinstance(hello, dict) or hello.get("type") != "join":
             return None, None, None, "Bad hello."

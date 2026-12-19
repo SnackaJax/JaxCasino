@@ -21,7 +21,7 @@ HELP_PAGES = {   # key: (emoji, title, short text under the title, commands)
     "instant": ("⚡", "Instant games", "One command, one result.",
                 ["coinflip", "dice", "roulette", "wheel", "cockfight", "chicken"]),
     "buttons": ("🃏", "Card & button games", "Games you play with buttons: cash out whenever you like.",
-                ["blackjack", "higherlower", "videopoker", "mines", "crash", "tower", "slots", "paytable",
+                ["blackjack", "holdem", "higherlower", "videopoker", "mines", "crash", "tower", "slots", "paytable",
                  "bangerbash", "bangerbash-paytable"]),
     "multi": ("👥", "Multiplayer", "Play against or alongside other players.",
               ["duel", "horserace", "lottery buy", "lottery info", "poker create", "poker leave", "poker close"]),

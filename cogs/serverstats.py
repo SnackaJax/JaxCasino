@@ -19,7 +19,7 @@ log = logging.getLogger("jaxcasino.serverstats")
 
 GAME_NAMES = {
     "coinflip": "Coinflip", "dice": "Dice", "slots": "Slots", "roulette": "Roulette", "wheel": "Wheel",
-    "blackjack": "Blackjack", "higherlower": "Higher/Lower", "mines": "Mines", "crash": "Crash",
+    "blackjack": "Blackjack", "holdem": "Easy Hold'em", "higherlower": "Higher/Lower", "mines": "Mines", "crash": "Crash",
     "tower": "Tower", "videopoker": "Video poker", "duel": "Duels", "horserace": "Horse racing",
     "lottery": "Lottery", "poker": "Poker", "cockfight": "Cockfight", "bangerbash": "Banger Bash", "reefrush": "Reef Rush",
     "raccoonheist": "Raccoon Heist",

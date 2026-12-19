@@ -28,6 +28,7 @@ COGS = [
     "cogs.crash",
     "cogs.tower",
     "cogs.videopoker",
+    "cogs.holdem",
     "cogs.duel",
     "cogs.horserace",
     "cogs.lottery",

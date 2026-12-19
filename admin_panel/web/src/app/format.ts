@@ -75,6 +75,7 @@ export const GAME_NAMES: Record<string, string> = {
   roulette: "Roulette",
   wheel: "Wheel",
   blackjack: "Blackjack",
+  holdem: "Easy Hold'em",
   higherlower: "Higher/Lower",
   mines: "Mines",
   crash: "Crash",

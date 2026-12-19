@@ -82,6 +82,10 @@ export type GameSettings = {
   roulette_max_win: number
   /** lightning roulette: even-money bets get half back on zero */
   lightning_la_partage: boolean
+  /** Easy Hold'em: the AA Bonus side bet can be played (chat and the Activity) */
+  holdem_aa_bonus: boolean
+  /** Easy Hold'em: AA Bonus wins are paid out, then doubled */
+  holdem_double_side: boolean
 }
 
 export type MessageStyle = "info" | "warning" | "celebrate"
@@ -118,6 +122,8 @@ export type ResetPreview = {
   /** credits held by all players now, and after the reset */
   before: number
   after: number
+  /** what else the reset clears (from the bot's extensions), one sentence each */
+  also: string[]
   /** the phrase POST /api/economy/reset needs as `confirm` */
   confirm: string
   /** credits in escrow (open bets, poker chips): the reset is refused while there are any */

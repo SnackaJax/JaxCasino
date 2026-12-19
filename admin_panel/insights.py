@@ -40,6 +40,7 @@ def expected_payback() -> dict[str, dict]:
         "roulette": {"value": 36 / 37, "approx": False},
         "lightning": {"value": 36 / 37, "approx": False},
         "blackjack": {"value": 0.995, "approx": True},
+        "holdem": {"value": 0.989, "approx": True},
         "videopoker": {"value": 0.995, "approx": True},
         "poker": {"value": 1 - config.POKER_RAKE, "approx": False},
     })

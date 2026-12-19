@@ -48,10 +48,10 @@ class BotDirectory:
 
     async def setting_changed(self, guild_id: int, key: str, value) -> None:
         """A game switch changed in the panel (it's already saved): the running games pick it up now."""
-        if key == "bj_double_side":
+        if key == "bj_side_mult":
             server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
             if server is not None:
-                await server.blackjack.set_double_side(guild_id, bool(value))
+                await server.blackjack.set_side_mult(guild_id, value)
         elif key.startswith("roulette_"):
             server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
             if server is not None:

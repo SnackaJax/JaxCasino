@@ -25,11 +25,12 @@
     <!-- the blackjack room: open tables and a form to open a new one -->
     <main class="room" id="room">
       <section class="room-main">
-        <!-- double side bets switched on in the admin panel: a neon sign over the tables -->
+        <!-- the side bet multiplier is on in the admin panel: a neon sign over the tables (blackjack.js showMult puts
+             the real multiplier in) -->
         <div class="neon-sign hidden" id="neonSign" role="note" aria-label="Double side bets: every Perfect Pairs and 21+3 win is paid double">
           <span class="neon-suit l" aria-hidden="true">♠</span><span class="neon-suit r" aria-hidden="true">♥</span>
           <div class="neon-tube" aria-hidden="true"><span class="neon-two">2×</span><span class="neon-word">SIDE BETS</span></div>
-          <div class="neon-sub" aria-hidden="true">PERFECT PAIRS <i>&amp;</i> 21+3 · EVERY WIN PAID DOUBLE</div>
+          <div class="neon-sub" id="neonSub" aria-hidden="true">PERFECT PAIRS <i>&amp;</i> 21+3 · EVERY WIN PAID DOUBLE</div>
         </div>
         <h2>Tables</h2>
         <div class="tables" id="tables"></div>

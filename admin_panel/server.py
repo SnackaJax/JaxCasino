@@ -39,7 +39,7 @@ Routes
                                      insights and games pages, or counts them again
   GET  /api/edits?guild=             the latest balance edits made in the panel
   GET  /api/activity?guild=&before=&after=   games and other credit movements, newest first
-  GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_double_side": false}
+  GET  /api/settings?guild=          the server's game switches (GAME_SETTINGS), e.g. {"bj_side_mult": 100}
   POST /api/settings                 {guild, key, value}: changes one of them; the games pick it up straight away
   GET  /api/messages?guild=          who has a casino game open now, the games, and the latest messages sent
   POST /api/messages                 {guild, text, game?, user?, table?, instance?, style: info|warning|celebrate,
@@ -71,7 +71,7 @@ from aiohttp import web
 import config
 from admin_panel import insights, queries
 from database import Database
-from utils import bignum
+from utils import bignum, side_promo
 from utils.crux import MAX_SECONDS, MIN_SECONDS, describe, parse_duration
 
 log = logging.getLogger("jaxcasino.adminpanel")
@@ -95,13 +95,14 @@ DISCORD_CALLBACK = "/api/auth/discord"
 SESSION_DAYS = 30
 MAX_NOTE = 200
 # Game switches per server, saved in the settings table (database.get_setting). Each: (default, label for the log).
-# bj_double_side: blackjack in the Activity pays side bet wins out, then doubles them (activity/blackjack.py).
+# bj_side_mult: blackjack in the Activity pays side bet wins out, then multiplies them; a percentage, one of
+# side_promo.CHOICES (100 = off; utils/side_promo.py, activity/blackjack.py). It replaced the on/off bj_double_side.
 # roulette_la_partage / roulette_max_win: live roulette's La Partage switch and the most one spot can win
 # (activity/roulette.py; keep the default in step with its DEFAULT_MAX_WIN).
 # lightning_la_partage: the same switch for lightning roulette (activity/lightning_roulette.py).
 # holdem_aa_bonus / holdem_double_side: Easy Hold'em's AA Bonus side bet can be played, and its wins are paid out,
 # then doubled (/holdem in chat, cogs/holdem.py, and the Activity's tables, activity/holdem.py).
-GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_double_side": (False, "Blackjack double side bets"),
+GAME_SETTINGS: dict[str, tuple[Any, str]] = {"bj_side_mult": (side_promo.OFF, "Blackjack side bet multiplier (%)"),
                                              "roulette_la_partage": (False, "Roulette La Partage"),
                                              "roulette_max_win": (35_000_000_000, "Roulette payout limit per spot"),
                                              "lightning_la_partage": (False, "Lightning roulette La Partage"),
@@ -719,8 +720,9 @@ class AdminPanel:
     # ------------------------------------------------------------ game settings
     async def settings(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        return json_response({k: await self.db.get_setting(gid, k, default)
-                                  for k, (default, _) in GAME_SETTINGS.items()})
+        out = {k: await self.db.get_setting(gid, k, default) for k, (default, _) in GAME_SETTINGS.items()}
+        out[side_promo.BJ_SETTING] = await side_promo.read(self.db, gid, side_promo.BJ_SETTING)   # or the old switch
+        return json_response(out)
 
     async def change_setting(self, request: web.Request) -> web.Response:
         try:
@@ -741,6 +743,8 @@ class AdminPanel:
             raise web.HTTPBadRequest(text="wrong kind of value")
         if isinstance(value, int) and value < 0:
             raise web.HTTPBadRequest(text="it can't be negative")
+        if key == side_promo.BJ_SETTING and value not in side_promo.CHOICES:
+            raise web.HTTPBadRequest(text="pick one of the multipliers")
         await self.db.set_setting(int(gid), key, value)
         log.info("Admin panel: %s set to %r in %s", label, value, gid)
         changed = getattr(self.directory, "setting_changed", None)

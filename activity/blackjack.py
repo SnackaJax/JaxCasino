@@ -10,10 +10,11 @@ Two side bets, each at most the player's main bet, settled right after the deal:
   21+3 (the player's first two cards and the dealer's face-up card as a poker hand): suited trips 100:1,
        straight flush 40:1, three of a kind 30:1, straight 10:1, flush 5:1
 They return about 94% and 95.5% (6 decks, with the dealer face-up card rule above).
-Double side bets (a switch per server in the admin panel, the "bj_double_side" setting): a side bet win is paid out
-as usual (stake and winnings) and then that whole amount is doubled, so 100 on a mixed pair returns 1,400 instead of
-700. That makes the side bets return about 188% and 191%, so it's meant for short promotions. A switch takes effect
-from the next deal: a round that's already dealt keeps the payout it was dealt with.
+The side bet multiplier (per server in the admin panel, utils/side_promo.py: off, 1.1×, 1.25×, 1.5× or 2×): a side
+bet win is paid out as usual (stake and winnings) and then that whole amount is multiplied, so at 1.5× 100 on a mixed
+pair returns 1,050 instead of 700. The payback grows by the same factor (2× makes it about 188% and 191%), so it's
+meant for promotions. A change takes effect from the next deal: a round that's already dealt keeps the payout it was
+dealt with.
 
 Every server has one blackjack room; anyone in it (from any voice call or text channel) sees its tables, can watch
 one, open a new one (minimum bet, 1-20 seats, and how the turns go) or sit down. There is no buy-in: every round each seated player
@@ -43,7 +44,7 @@ their seats a message is for; without it, "bet" goes to their first seat and the
   {"type": "chat", "text": str}                             or something the player typed (at most CHAT_MAX characters)
 The server sends "welcome", "room" (the list of tables), "table" (the table you're watching, with an "event"
 describing what just happened, for the page's animations), "chat" (someone at your table said something),
-"me" (balance), "promo" (double side bets switched on or off), "notice", "error" and "fatal".
+"me" (balance), "promo" (the side bet multiplier changed), "notice", "error" and "fatal".
 """
 from __future__ import annotations
 
@@ -64,6 +65,7 @@ from utils.economy import Wager
 from activity.fatal import fatal_text
 from utils.bignum import mul_floor
 from utils import bignum
+from utils import side_promo
 
 log = logging.getLogger("jaxcasino.activity.blackjack")
 
@@ -101,7 +103,7 @@ DEALER_CARD_PAUSE = 0.95
 SETTLE_PAUSE = 4.2            # the payouts are shown before the cards are cleared
 CLOSE_PAUSE = 1.4             # "no more bets" before the cards come out
 SIDE_PAUSE = 2.6              # the side bets are paid before the first turn
-SIDE_DOUBLE_PAUSE = 1.5       # ...and this much longer when a win is paid double (the page doubles the pile)
+SIDE_PROMO_PAUSE = 1.5        # ...and this much longer when a win is multiplied (the page grows the pile)
 PRE_PAUSE = 0.7               # a hand with an action picked in advance shows its turn this long before taking it
 PRE_ACTIONS = ("hit", "stand")
 SIDE_BETS = ("pp", "t3")
@@ -111,7 +113,7 @@ SIDE_NAMES = {"perfect": "Perfect pair", "colored": "Coloured pair", "mixed": "M
               "suited_trips": "Suited trips", "straight_flush": "Straight flush", "trips": "Three of a kind",
               "straight": "Straight", "flush": "Flush"}
 BET_NAMES = {"main": "main bet", "pp": "Perfect Pairs", "t3": "21+3"}
-DOUBLE_SIDE_SETTING = "bj_double_side"   # per server (settings table): side bet wins are paid out, then doubled
+SIDE_SETTING = side_promo.BJ_SETTING     # per server (settings table): side bet wins are paid out, then multiplied
 # Quick chats: a chat is {"id": n}, an index into EMOTES + PHRASES (the pages get both lists in the welcome), or
 # {"text": "..."}, typed by the player.
 EMOTES = ("👍", "😂", "😮", "😭", "🔥", "💰", "🍀", "🙏", "😎", "🤡")
@@ -282,7 +284,7 @@ class Table:
         self.deal_each = DEAL_EACH                    # seconds per card in this round's deal
         self.deadline = 0.0                           # the betting countdown
         self.round_no = 0
-        self.round_double = False     # this round's side bets pay double (the server's switch, as it was at the deal)
+        self.round_pct = side_promo.OFF   # this round's side bet multiplier in percent (the server's, as it was at the deal)
         self.log: list[str] = []
         self.result = ""
         self.event: dict = {}
@@ -413,8 +415,8 @@ class Table:
                "deal_each": self.deal_each,
                "you": mine[0] if mine else -1, "mine": mine, "log": self.log[-LOG_SENT:], "result": self.result,
                "event": self.event, "seq": self.seq, "bet_time": BET_TIME, "turn_time": TURN_TIME,
-               # double side bets: once the cards are out, what this round was dealt with; before, the switch
-               "double": self.round_double if self.dealer else self.room.double_side,
+               # the side bet multiplier: once the cards are out, what this round was dealt with; before, the server's
+               "side_pct": self.round_pct if self.dealer else self.room.side_pct,
                "shoe": len(self.shoe), "shoe_size": DECKS * 52}
         me = self.seats[turn[0]] if turn else None
         if me and me.user_id == user_id:
@@ -666,7 +668,7 @@ class Table:
                 s.hands[0].cards.append(self.draw())
             self.dealer = [up, self.draw()]
             self.hole_hidden = True
-            self.round_double = self.room.double_side    # switching it now changes the next round, not this one
+            self.round_pct = self.room.side_pct    # changing it now changes the next round, not this one
             for _, s in players:
                 s.bet = 0
             self.note(f"— Round #{self.round_no} — dealer shows {up}")
@@ -713,22 +715,23 @@ class Table:
                 else:
                     hit, pays = twenty_one_plus_three(cards[:2] + self.dealer[:1]), T3_PAYS
                 mult = pays[hit] if hit else 0
-                # paid out as usual (stake and winnings), then doubled when this round has double side bets
-                payout = stake * (mult + 1) * (2 if self.round_double else 1) if hit else 0
+                # paid out as usual (stake and winnings), then multiplied by this round's side bet multiplier
+                payout = side_promo.apply(stake * (mult + 1), self.round_pct) if hit else 0
                 r = {"seat": i, "bet": k, "stake": stake, "win": hit, "name": SIDE_NAMES.get(hit, ""), "mult": mult,
-                     "payout": payout, "double": self.round_double}
+                     "payout": payout, "pct": self.round_pct}
                 s.side_results.append(r)
                 s.side_won += payout
                 results.append(r)
                 if hit:
                     self.note(f"{s.name}: {SIDE_NAMES[hit]} on {BET_NAMES[k]}, {mult}:1"
-                              f"{', paid double' if self.round_double else ''} (+{payout - stake:,})")
+                              f"{', paid ' + side_promo.label(self.round_pct) if self.round_pct > 100 else ''}"
+                              f" (+{payout - stake:,})")
             s.side_done = True
         if results:
             await self.push({"kind": "side", "results": results})
         if not results:
             return 0
-        return SIDE_PAUSE + (SIDE_DOUBLE_PAUSE if any(r["win"] and r["double"] for r in results) else 0)
+        return SIDE_PAUSE + (SIDE_PROMO_PAUSE if any(r["win"] and r["pct"] > 100 for r in results) else 0)
 
     async def advance(self) -> None:
         """Who plays which hand now. In seat order: the first hand not yet played, from the dealer's left. At a Speed
@@ -1066,7 +1069,7 @@ class Room:
         self.tables: dict[int, Table] = {}
         self.viewers: dict[int, Viewer] = {}
         self.next_id = 1
-        self.double_side = False      # the server's double side bets switch (read when the room opens)
+        self.side_pct = side_promo.OFF   # the server's side bet multiplier in percent (read when the room opens)
 
     def table_of(self, user_id: int) -> Table | None:
         return next((t for t in self.tables.values() if t.seat_of(user_id)), None)
@@ -1092,7 +1095,7 @@ class Room:
             players.append({"id": str(v.user_id), "name": v.name, "avatar": v.avatar,
                             "table": seated.id if seated else None, "seated": bool(seated)})
         return {"type": "room", "tables": [t.summary() for t in self.tables.values()], "players": players,
-                "double_side": self.double_side}
+                "side_pct": self.side_pct}
 
     async def push_room(self) -> None:
         state = self.room_state()
@@ -1310,15 +1313,16 @@ class BlackjackHub:
                     if task:
                         task.cancel()
 
-    async def set_double_side(self, guild_id: int, on: bool) -> None:
-        """The admin panel switched double side bets on or off (it's already saved). Everyone on the blackjack page
-        sees it straight away; it pays from the next deal."""
+    async def set_side_mult(self, guild_id: int, pct: int) -> None:
+        """The admin panel changed the side bet multiplier (it's already saved). Everyone on the blackjack page sees
+        it straight away; it pays from the next deal."""
+        pct = side_promo.clean(pct)
         room = self.rooms.get(guild_id)
-        if room is None or room.double_side == on:
+        if room is None or room.side_pct == pct:
             return            # nobody has opened blackjack yet (the room reads the setting when it opens), or no change
-        room.double_side = on
-        log.info("Blackjack (Activity): double side bets %s in %s", "on" if on else "off", guild_id)
-        await asyncio.gather(*(room.to_user(uid, {"type": "promo", "double_side": on}) for uid in list(room.viewers)))
+        room.side_pct = pct
+        log.info("Blackjack (Activity): side bet multiplier %s in %s", side_promo.label(pct), guild_id)
+        await asyncio.gather(*(room.to_user(uid, {"type": "promo", "side_pct": pct}) for uid in list(room.viewers)))
         await room.push_room()
         for t in list(room.tables.values()):
             await room.push_table(t)
@@ -1351,7 +1355,7 @@ class BlackjackHub:
             room = self.rooms.get(guild_id)
             if room is None:
                 room = self.rooms[guild_id] = Room(self, guild_id)
-                room.double_side = bool(await self.server.db.get_setting(guild_id, DOUBLE_SIDE_SETTING, False))
+                room.side_pct = await side_promo.read(self.server.db, guild_id, SIDE_SETTING)
             viewer = room.viewers.get(session.user_id)
             if viewer is None:
                 viewer = room.viewers[session.user_id] = Viewer(session.user_id, member["name"],

@@ -583,7 +583,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   font: 900 var(--nb, 14px)/1 var(--font); letter-spacing: .06em; animation: neonFlicker 7s infinite; cursor: default; }
 .neon-badge .neon-two, .neon-badge .neon-word { text-shadow: 0 0 3px #fff, 0 0 8px var(--neon-pink2), 0 0 16px var(--neon-pink); }
 .neon-badge .neon-two { color: #eaffff; text-shadow: 0 0 3px #fff, 0 0 8px var(--neon-cyan2), 0 0 16px var(--neon-cyan); }
-/* "2×" over each side circle while the table's side bets pay double */
+/* "2×" (or the multiplier that's on) over each side circle while the table's side bets are multiplied */
 .side-spot .x2 { display: none; position: absolute; left: 50%; top: calc(var(--sr, 26px) * -.5 - 2px); transform: translate(-50%, -100%);
   pointer-events: none; font-weight: 900; font-size: 10px; line-height: 1; white-space: nowrap; z-index: 3;
   color: #ffe8f8; text-shadow: 0 0 3px #fff, 0 0 8px var(--neon-pink2), 0 0 16px var(--neon-pink); }
@@ -602,6 +602,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   animation: dblBurst .9s ease-out forwards; }
 .dbl-burst b { font: 900 calc(var(--d, 60px) * .34)/1 var(--font); color: #eaffff;
   text-shadow: 0 0 3px #fff, 0 0 10px var(--neon-cyan2), 0 0 22px var(--neon-cyan); }
+.dbl-burst.long b { font-size: calc(var(--d, 60px) * .24); }   /* ×1.25 and ×1.5 fit in the circle */
 @keyframes dblBurst { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3); } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
   70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.9); } }
 .won-float.double { color: #ffe8f8; font-size: 20px; text-shadow: 0 0 3px #fff, 0 0 10px var(--neon-pink2), 0 0 22px var(--neon-pink); }

@@ -10,6 +10,7 @@ from discord.ext import commands
 
 import config
 from utils.checks import gambling_only
+from utils.crux import blocked_by_crux
 from utils.economy import Wager, fmt, fmt_mult, keep_bet, send_error, take_bet, tag
 from utils.views import BaseModal, BaseView
 from utils.rng import rng
@@ -178,6 +179,8 @@ class RaceView(BaseView):
         async def callback(interaction: discord.Interaction):
             if not self.race.open:
                 return await send_error(interaction, "Betting for this race has closed.")
+            if await blocked_by_crux(interaction):
+                return
             await interaction.response.send_modal(BetModal(self.race, horse))
         return callback
 

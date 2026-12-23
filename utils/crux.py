@@ -46,3 +46,27 @@ def crux_embed(until: float) -> discord.Embed:
                      "Only a server admin can end it early."),
         color=discord.Color.blue(),
     )
+
+
+def public_crux_embed(user: discord.abc.User, until: float) -> discord.Embed:
+    """What the whole channel sees when someone with a crux tries to play a chat game."""
+    return discord.Embed(
+        title=f"🧊 {discord.utils.escape_markdown(user.display_name)} has a crux",
+        description=(f"{user.mention} is taking a break from the casino and can't play. It ends <t:{int(until)}:F> "
+                     f"(**<t:{int(until)}:R>**).\n\nOnly a server admin can end it early."),
+        color=discord.Color.blue(),
+    )
+
+
+async def blocked_by_crux(interaction: discord.Interaction) -> bool:
+    """For anything that starts or joins a chat game, buttons included (slash commands are also stopped in bot.py).
+    True when the player has a crux: the channel was told so, and the game must not go on."""
+    until = await interaction.client.db.crux_until(interaction.guild_id, interaction.user.id)
+    if not until:
+        return False
+    embed = public_crux_embed(interaction.user, until)
+    if interaction.response.is_done():
+        await interaction.followup.send(embed=embed)
+    else:
+        await interaction.response.send_message(embed=embed)
+    return True

@@ -15,7 +15,13 @@ log = logging.getLogger("jaxcasino.crux")
 
 
 async def kick_from_activity(bot, guild_id: int, user_id: int, until: float) -> None:
-    """Closes the player's open casino games: they show the crux screen."""
+    """Closes the player's open casino games (they show the crux screen) and takes them off a chat poker table."""
+    poker = bot.get_cog("Poker")
+    if poker is not None:
+        try:
+            await poker.crux_started(guild_id, user_id)
+        except Exception:
+            log.exception("Couldn't take %s off their poker table for their crux", user_id)
     cog = bot.get_cog("SpinFrenzy")
     server = getattr(cog, "server", None)
     if server is not None:

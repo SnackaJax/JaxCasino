@@ -12,6 +12,7 @@ from discord.ext import commands
 import config
 from utils.cards import Card, new_deck, show
 from utils.checks import gambling_only, is_admin
+from utils.crux import blocked_by_crux
 from utils.economy import BetError, fmt, parse_amount, send_error, tag
 from utils.restart import offer_later
 from utils.views import BaseModal, BaseView
@@ -707,6 +708,8 @@ class PokerView(BaseView):
     @discord.ui.button(label="Join", emoji="🪑", style=discord.ButtonStyle.success, row=1)
     async def join_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         t = self.table
+        if await blocked_by_crux(interaction):
+            return
         async with t.lock:
             other = t.cog.table_of(interaction.user.id)
             if other and other is not t:
@@ -758,6 +761,18 @@ class Poker(commands.Cog):
 
     def table_of(self, user_id: int) -> PokerTable | None:
         return next((t for t in self.tables.values() if t.seat_of(user_id)), None)
+
+    async def crux_started(self, guild_id: int, user_id: int) -> None:
+        """A seated player started a crux: they can finish the hand they're in, then they're cashed out."""
+        for table in [t for t in self.tables.values() if t.guild_id == guild_id]:
+            async with table.lock:
+                seat = table.seat_of(user_id)
+                if seat is None:
+                    continue
+                if table.phase == "playing":
+                    seat.leaving = True      # start_hand cashes them out before the next deal
+                else:
+                    await table.request_leave(seat)
 
     @poker.command(name="create", description="Open a Texas Hold'em table in this channel.")
     @app_commands.describe(buy_in="Chips each player brings to the table",

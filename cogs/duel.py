@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils.checks import gambling_only
+from utils.crux import blocked_by_crux
 from utils.economy import Wager, fmt, send_error, take_bet
 from utils.rng import rng
 from utils.views import BaseView
@@ -106,6 +107,8 @@ class ChallengeView(BaseView):
                 return await interaction.response.defer()
             if interaction.user.id != d.opponent.id:
                 return await interaction.response.send_message("Only the challenged player can accept.", ephemeral=True)
+            if await blocked_by_crux(interaction):
+                return
             wager = await Wager.create(interaction.client.db, interaction.guild_id, d.opponent.id, d.stake, "duel",
                                        channel=interaction.channel)
             if wager is None:
@@ -259,6 +262,10 @@ class Duels(commands.Cog):
                    game: app_commands.Choice[str] | None = None):
         if opponent.bot or opponent.id == interaction.user.id:
             await send_error(interaction, "You can't duel yourself or a bot.")
+            return
+        until = await self.bot.db.crux_until(interaction.guild_id, opponent.id)
+        if until:
+            await send_error(interaction, f"{opponent.mention} has a crux and can't play until <t:{int(until)}:f>.")
             return
         wager = await take_bet(interaction, bet, "duel")
         if not wager:

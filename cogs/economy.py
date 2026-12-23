@@ -6,7 +6,7 @@ from discord.ext import commands
 import config
 from utils.economy import BetError, fmt, parse_amount, send_error
 from utils.restart import send_panel
-from utils.bignum import credits_text
+from utils.bignum import credits_text, short
 from utils.checks import is_admin
 from utils.views import BaseView
 
@@ -48,6 +48,21 @@ def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Com
     for cmd in tree.get_commands():
         walk(cmd)
     return out
+
+
+# Medals and number emoji are all equally wide, so the balances after them start in the same column.
+RANKS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+
+
+def leaderboard_lines(rows) -> list[str]:
+    """One line per player: rank, balance in full and short ("9,234,324 - 9.23M"), player. The balance comes before the
+    name and in fixed-width text, so the first digits line up whatever the names look like."""
+    texts = []
+    for r in rows:
+        full, brief = credits_text(r["balance"]), short(r["balance"])
+        texts.append(full if full == brief else f"{full} - {brief}")   # below 1,000 both are the same
+    width = max(map(len, texts), default=0)
+    return [f"{RANKS[i]} `{text.ljust(width)}` <@{r['user_id']}>" for i, (r, text) in enumerate(zip(rows, texts))]
 
 
 class HelpView(BaseView):
@@ -185,14 +200,9 @@ class Economy(commands.Cog):
     @app_commands.command(name="leaderboard", description="The richest players on this server.")
     async def leaderboard(self, interaction: discord.Interaction):
         rows = await self.bot.db.leaderboard(interaction.guild_id, 10)
-        medals = ["🥇", "🥈", "🥉"]
-        lines = [
-            f"{medals[i] if i < 3 else f'`#{i + 1}`'} <@{r['user_id']}> — {fmt(r['balance'])}"
-            for i, r in enumerate(rows)
-        ]
         embed = discord.Embed(
             title="🏆 Leaderboard",
-            description="\n".join(lines) or "Nobody has played yet.",
+            description="\n".join(leaderboard_lines(rows)) or "Nobody has played yet.",
             color=discord.Color.gold(),
         )
         await interaction.response.send_message(embed=embed)

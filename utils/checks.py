@@ -27,6 +27,18 @@ async def is_admin(bot, user: discord.abc.User, guild: discord.Guild | None) -> 
     return bool(member and any(r.id in roles for r in member.roles))
 
 
+async def in_gambling_channel(interaction: discord.Interaction) -> bool:
+    """Whether this is a configured gambling channel, or a thread inside one."""
+    ch = interaction.channel
+    return bool({ch.id, getattr(ch, "parent_id", None)}
+                & await gambling_channels(interaction.client, interaction.guild_id))
+
+
+def is_chat_game(command) -> bool:
+    """Whether a slash command plays a game in the channel: the ones marked with gambling_only()."""
+    return any(getattr(check, "chat_game", False) for check in getattr(command, "checks", ()))
+
+
 async def gambling_channels(bot, guild_id: int) -> set[int]:
     return config.GAMBLING_CHANNEL_IDS | set(await bot.db.get_setting(guild_id, "gambling_channels", []))
 
@@ -44,10 +56,9 @@ def gambling_only():
     """Only allows the command in a configured gambling channel (or a thread inside one)."""
 
     async def predicate(interaction: discord.Interaction) -> bool:
-        channels = await gambling_channels(interaction.client, interaction.guild_id)
-        ch = interaction.channel
-        if {ch.id, getattr(ch, "parent_id", None)} & channels:
+        if await in_gambling_channel(interaction):
             return True
-        raise WrongChannel(channels)
+        raise WrongChannel(await gambling_channels(interaction.client, interaction.guild_id))
 
+    predicate.chat_game = True
     return app_commands.check(predicate)

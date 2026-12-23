@@ -6,6 +6,7 @@ import discord
 
 import config
 from utils.bignum import credits_text, div_floor, mul_ceil, parse_decimal
+from utils.crux import blocked_by_crux
 
 log = logging.getLogger("jaxcasino.bets")
 
@@ -126,6 +127,8 @@ async def take_bet(interaction: discord.Interaction, raw: str, game: str, price:
     """Validates and takes a bet from the user. Sends an error and returns None if it fails.
     price: a bonus buy costs this many times the bet (rounded up); `half` and `all` then mean the biggest bet the
     player can buy it at. `what` names the buy in the error. The bet itself is kept as `wager.bet`."""
+    if await blocked_by_crux(interaction):   # "Deal again", "Spin again" and the like don't go through bot.py's check
+        return None
     db = interaction.client.db
     gid, uid = interaction.guild_id, interaction.user.id
     balance = await db.get_balance(gid, uid)

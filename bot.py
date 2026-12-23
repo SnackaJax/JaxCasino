@@ -10,8 +10,8 @@ from discord.ext import commands
 
 import config
 from database import Database
-from utils.checks import NotAdmin, WrongChannel, is_admin
-from utils.crux import crux_embed
+from utils.checks import NotAdmin, WrongChannel, in_gambling_channel, is_admin, is_chat_game
+from utils.crux import crux_embed, public_crux_embed
 from utils.economy import refund_unposted, send_error
 
 log = logging.getLogger("jaxcasino")
@@ -126,7 +126,11 @@ class GambleTree(app_commands.CommandTree):
                                   and await is_admin(interaction.client, interaction.user, interaction.guild)):
                 return True
             if interaction.type == discord.InteractionType.application_command:
-                await interaction.response.send_message(embed=crux_embed(until), ephemeral=True)
+                # a game: the whole channel sees the crux; any other command: only the player
+                if is_chat_game(cmd) and await in_gambling_channel(interaction):
+                    await interaction.response.send_message(embed=public_crux_embed(interaction.user, until))
+                else:
+                    await interaction.response.send_message(embed=crux_embed(until), ephemeral=True)
             return False
         return True
 

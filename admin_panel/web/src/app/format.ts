@@ -34,6 +34,8 @@ export const compact = (n: number): string => {
   }
   return compactFmt.format(n)
 }
+/** In full up to 999 trillion, short from there on (1.7Sx) */
+export const creditsUpTo999T = (n: number) => (Math.abs(n) >= 999e12 ? compact(n) : credits(n))
 /** An amount as a BigInt, exact when it came from the server as it is (see api.ts) */
 export const toBig = (n: number): bigint => {
   const d = Math.abs(n) > Number.MAX_SAFE_INTEGER ? exactDigits(n) : undefined

@@ -247,6 +247,8 @@ export type ActivityRow = {
   payout: number | null
   delta: number
   other_id: string | null
+  /** what the player had right after it; null for rows about everyone */
+  balance: number | null
 }
 
 export type ActivityPage = { rows: ActivityRow[]; people: Record<string, Person> }

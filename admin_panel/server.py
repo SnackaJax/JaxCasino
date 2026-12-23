@@ -52,6 +52,7 @@ Routes
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -70,6 +71,7 @@ from aiohttp import web
 
 import config
 from admin_panel import insights, queries
+from admin_panel.stats_copy import StatsCopy
 from database import Database
 from utils import bignum, side_promo
 from utils.crux import MAX_SECONDS, MIN_SECONDS, describe, parse_duration
@@ -178,6 +180,7 @@ class AdminPanel:
             log.warning("Admin panel: ADMIN_PANEL_PASSWORD_LOGIN=%r isn't on, local or off; using on",
                         self.password_login)
             self.password_login = "on"
+        self.stats = StatsCopy(self.db)       # what the statistics pages read (stats_copy.py)
         self._epoch = 0                       # raised by "sign out everywhere": older cookies stop working
         self._signins: list[dict] = []
         self.sent_messages: deque = deque(maxlen=100)   # the latest messages sent to the games (not saved)
@@ -273,6 +276,9 @@ class AdminPanel:
                     return json_response({"error": e.text or e.reason}, status=e.status)
                 raise
             resp.headers["Cache-Control"] = "no-store"
+            if isinstance(resp, web.Response) and resp.body is not None and len(resp.body) > 2048 \
+                    and resp.content_type == "application/json" and not resp.prepared:
+                resp.enable_compression()
         else:
             resp = await handler(request)
         if resp.prepared:     # a websocket: its headers are already sent
@@ -424,8 +430,10 @@ class AdminPanel:
 
     async def overview(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        data = await queries.overview(self.db, gid, self.period_arg(request))
-        recent = await queries.edits(self.db, gid, 8)
+        period = self.period_arg(request)
+        async with self.stats.open() as db:
+            data = await queries.overview(db, gid, period)
+            recent = await queries.edits(db, gid, 8)
         for e in recent:
             e.update(self.who(gid, e["user_id"]))
         data["edits"] = recent
@@ -456,27 +464,33 @@ class AdminPanel:
 
     async def insights(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        data = await insights.overview_extras(self.db, gid, self.period_arg(request))
+        period = self.period_arg(request)
+        async with self.stats.open() as db:
+            data = await insights.overview_extras(db, gid, period)
         data["people"] = self.people(gid, data)
         return json_response(data)
 
     async def games(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        data = await insights.games(self.db, gid, self.period_arg(request))
+        period = self.period_arg(request)
+        async with self.stats.open() as db:
+            data = await insights.games(db, gid, period)
         data["people"] = self.people(gid, data)
         return json_response(data)
 
     async def player_insights(self, request: web.Request) -> web.Response:
         gid, uid = self.guild_arg(request), self.user_arg(request)
-        if not await queries.player_exists(self.db, gid, uid):
-            raise web.HTTPNotFound(text="no such player")
-        data = await insights.player_extras(self.db, gid, uid)
+        async with self.stats.open() as db:
+            if not await queries.player_exists(db, gid, uid):
+                raise web.HTTPNotFound(text="no such player")
+            data = await insights.player_extras(db, gid, uid)
         data["people"] = self.people(gid, data)
         return json_response(data)
 
     async def players(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        rows = await queries.players(self.db, gid)
+        async with self.stats.open() as db:
+            rows = await queries.players(db, gid)
         for r in rows:
             r.update(self.who(gid, r["id"]))
         return json_response(rows)
@@ -489,9 +503,10 @@ class AdminPanel:
 
     async def player(self, request: web.Request) -> web.Response:
         gid, uid = self.guild_arg(request), self.user_arg(request)
-        if not await queries.player_exists(self.db, gid, uid):
-            raise web.HTTPNotFound(text="no such player")
-        data = await queries.player_detail(self.db, gid, uid)
+        async with self.stats.open() as db:
+            if not await queries.player_exists(db, gid, uid):
+                raise web.HTTPNotFound(text="no such player")
+            data = await queries.player_detail(db, gid, uid)
         data["player"] = {"id": str(uid), **self.who(gid, uid)}
         return json_response(data)
 
@@ -511,15 +526,17 @@ class AdminPanel:
         """The overview's "credits in circulation" line for a stretch you zoomed into."""
         gid = self.guild_arg(request)
         start, end = self.window_arg(request)
-        points = await self.db.circulation_history(gid, start, buckets=400, until=end)
+        async with self.stats.open() as db:
+            points = await db.circulation_history(gid, start, buckets=400, until=end)
         return json_response({"from": start, "to": end, "points": [[ts, total] for ts, total in points]})
 
     async def player_history(self, request: web.Request) -> web.Response:
         gid, uid = self.guild_arg(request), self.user_arg(request)
-        if not await queries.player_exists(self.db, gid, uid):
-            raise web.HTTPNotFound(text="no such player")
-        start, end = self.window_arg(request)
-        points = await queries.balance_window(self.db, gid, uid, start, end)
+        async with self.stats.open() as db:
+            if not await queries.player_exists(db, gid, uid):
+                raise web.HTTPNotFound(text="no such player")
+            start, end = self.window_arg(request)
+            points = await queries.balance_window(db, gid, uid, start, end)
         return json_response({"from": start, "to": end, "points": points})
 
     async def give_crux(self, request: web.Request) -> web.Response:
@@ -707,7 +724,9 @@ class AdminPanel:
             except ValueError:
                 raise web.HTTPBadRequest(text=f"bad {key}")
         limit = min(int(request.query.get("limit", "100") or 100), 500)
-        rows = await queries.activity(self.db, gid, num("before"), num("after"), limit)
+        before, after = num("before"), num("after")
+        async with self.stats.open() as db:
+            rows = await queries.activity(db, gid, before, after, limit)
         names: dict[str, dict] = {}
         for r in rows:
             for key in ("user_id", "other_id"):
@@ -880,10 +899,12 @@ class AdminPanel:
         self.runner = web.AppRunner(self.app(), access_log=None)
         await self.runner.setup()
         await web.TCPSite(self.runner, host, port).start()
+        self.warming = asyncio.create_task(self.stats.warm_up())
         log.info("Admin panel running on http://%s:%s", "127.0.0.1" if host in ("0.0.0.0", "::") else host, port)
 
     async def stop(self) -> None:
         if self.runner:
             await self.runner.cleanup()
             self.runner = None
+        await self.stats.close()
 

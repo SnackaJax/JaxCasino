@@ -105,6 +105,11 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   isFetching?: boolean;
   isLoading?: boolean;
   hasNextPage?: boolean;
+  /**
+   * Fetch the next page while scrolling, a few screens before the last loaded row, so the list never seems to end.
+   * The "Load More" button stays for lists too short to scroll (a filter that matches few of the loaded rows).
+   */
+  autoLoad?: boolean;
   fetchNextPage: (
     options?: FetchNextPageOptions | undefined,
   ) => Promise<unknown>;
@@ -131,6 +136,10 @@ export interface DataTableInfiniteProps<TData extends RowData> {
   renderCard?: (row: Row<DataTableFeatures, TData>) => React.ReactNode;
 }
 
+/** Less than four screens left below: far enough ahead that the next rows are there before you are. */
+const nearEnd = (el: HTMLElement) =>
+  el.scrollHeight - el.scrollTop - el.clientHeight < 4 * el.clientHeight;
+
 export function DataTableInfinite<TData extends RowData>({
   columns,
   getRowClassName,
@@ -145,6 +154,7 @@ export function DataTableInfinite<TData extends RowData>({
   isLoading,
   fetchNextPage,
   hasNextPage,
+  autoLoad = false,
   fetchPreviousPage,
   totalRows,
   filterRows,
@@ -192,8 +202,18 @@ export function DataTableInfinite<TData extends RowData>({
     [columns],
   );
 
+  // the element that scrolls (table or cards), and pages fetched since the last scroll (see the effect below)
+  const scrollerRef = React.useRef<HTMLElement | null>(null);
+  const unscrolledRef = React.useRef(0);
+
   const onScroll = React.useCallback(
     (e: React.UIEvent<HTMLElement>) => {
+      if (autoLoad) {
+        scrollerRef.current = e.currentTarget;
+        unscrolledRef.current = 0;
+        if (hasNextPage && !isFetching && nearEnd(e.currentTarget)) fetchNextPage();
+        return;
+      }
       const onPageBottom =
         Math.ceil(e.currentTarget.scrollTop + e.currentTarget.clientHeight) >=
         e.currentTarget.scrollHeight;
@@ -202,8 +222,19 @@ export function DataTableInfinite<TData extends RowData>({
         fetchNextPage();
       }
     },
-    [fetchNextPage, isFetching, filterRows, totalRowsFetched],
+    [autoLoad, hasNextPage, fetchNextPage, isFetching, filterRows, totalRowsFetched],
   );
+
+  // Someone who scrolled to the very end while a page was loading doesn't scroll again, so look once more when it's in.
+  // With a filter on, a page may add few rows or none: stop after a few until they scroll again.
+  React.useEffect(() => {
+    const el = scrollerRef.current;
+    if (!autoLoad || !el?.isConnected || !hasNextPage || isFetching) return;
+    if (el.scrollTop > 0 && nearEnd(el) && unscrolledRef.current < 5) {
+      unscrolledRef.current += 1;
+      fetchNextPage();
+    }
+  }, [autoLoad, hasNextPage, isFetching, fetchNextPage, totalRowsFetched]);
 
   // See `canLoadMore` — `hasNextPage` stays true past the final row because the
   // API only signals the end with an empty page.

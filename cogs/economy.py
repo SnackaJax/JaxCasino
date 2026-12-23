@@ -53,20 +53,23 @@ def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Com
     return out
 
 
-# Medals and number emoji are all equally wide, so the balances after them start in the same column.
 RANKS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
 
+LEADERBOARD_WIDTH = 31     # characters of a balance in full that still fit on one line on a phone, next to the short form
+
+
 def leaderboard_lines(rows) -> list[str]:
-    """One line per player: rank, balance in full and short ("9,234,324 - 9.23 M"), player. The balance comes before the
-    name and in fixed-width text, so the first digits line up whatever the names look like."""
-    texts = []
-    for r in rows:
+    """Two lines per player: rank and name, and below that their balance in full and short ("9,234,324 - 9.23 M"), so
+    neither wraps on a phone. A balance too long to fit in full is only shown short."""
+    out = []
+    for i, r in enumerate(rows):
         full, brief = credits_text(r["balance"]), short(r["balance"])
-        spaced = re.sub(r"(?<=\d)([A-Za-z]+)$", r" \1", brief)   # 256Qi -> 256 Qi (1.23e36 stays as it is)
-        texts.append(spaced if full == brief else f"{full} - {spaced}")   # below 1,000 both are the same
-    width = max(map(len, texts), default=0)
-    return [f"{RANKS[i]} `{text.ljust(width)}` <@{r['user_id']}>" for i, (r, text) in enumerate(zip(rows, texts))]
+        text = re.sub(r"(?<=\d)([A-Za-z]+)$", r" \1", brief)   # 256Qi -> 256 Qi (1.23e36 stays as it is)
+        if full != brief and len(full) <= LEADERBOARD_WIDTH:     # below 1,000 both are the same
+            text = f"{full} - {text}"
+        out.append(f"{RANKS[i]} <@{r['user_id']}>\n{text}")
+    return out
 
 
 class HelpView(BaseView):

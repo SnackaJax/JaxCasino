@@ -1124,19 +1124,30 @@ class Database:
         balance_log; players who have no logged balance at all (untouched since before it existed) are counted
         at their current balance the whole time. Thinned to about `buckets` time slots, keeping each slot's
         lowest and highest total so peaks and dips survive. With `until`, it stops there, and the line runs on to it."""
-        q = self.stats_conn.execute
-        cur = await q("""SELECT user_id, balance FROM (
-                             SELECT user_id, balance,
-                                    ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY ts DESC, id DESC) AS rn
-                             FROM counted_balance_log WHERE guild_id=? AND ts < ?) WHERE rn = 1""", (guild_id, since))
-        held = {r["user_id"]: r["balance"] for r in await cur.fetchall()}
-        cur = await q("""SELECT COALESCE(SUM(balance), 0) AS t FROM counted_users u WHERE guild_id=? AND NOT EXISTS
-                             (SELECT 1 FROM counted_balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""",
-                      (guild_id,))
-        unlogged = (await cur.fetchone())["t"]
-        cur = await q("SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? AND ts < ? "
-                      "ORDER BY ts, id", (guild_id, since, until if until is not None else float("inf")))
-        rows = await cur.fetchall()
+        held, unlogged = await self.balances_at(guild_id, since)
+        rows = await self.stats_conn.execute_fetchall(
+            "SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? AND ts < ? "
+            "ORDER BY ts, id", (guild_id, since, until if until is not None else float("inf")))
+        # in a thread: a long history takes a while to add up, and the games shouldn't wait for it
+        return await asyncio.to_thread(self._circulation, held, sum(unlogged), rows, since, buckets, until)
+
+    async def balances_at(self, guild_id: int, ts: float) -> tuple[dict[int, int], list[int]]:
+        """What every player that counts in the stats had just before `ts`: ({user id: balance}, balances now of the
+        players without any logged balance). A player whose first logged balance came later is in neither."""
+        rows = await self.stats_conn.execute_fetchall(
+            """SELECT user_id, (SELECT b.balance FROM balance_log b
+                                WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id AND b.ts < ?
+                                ORDER BY b.ts DESC, b.id DESC LIMIT 1) AS balance
+               FROM counted_users u WHERE guild_id=?""", (ts, guild_id))
+        unlogged = await self.stats_conn.execute_fetchall(
+            """SELECT balance FROM counted_users u WHERE guild_id=? AND NOT EXISTS
+                   (SELECT 1 FROM balance_log b WHERE b.guild_id=u.guild_id AND b.user_id=u.user_id)""", (guild_id,))
+        return ({r["user_id"]: r["balance"] for r in rows if r["balance"] is not None},
+                [r["balance"] for r in unlogged])
+
+    @staticmethod
+    def _circulation(held: dict[int, int], unlogged: int, rows, since: float, buckets: int,
+                     until: float | None) -> list:
         total = sum(held.values()) + unlogged
         raw = [(since, total)] if since and held else []
         for r in rows:

@@ -12,11 +12,11 @@ from utils.bignum import to_int
 PERIODS = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": 0}
 # days shown in the per-day chart for each period
 CHART_DAYS = {"24h": 14, "7d": 14, "30d": 30, "all": 90}
+BALANCE_SLACK = 0.05      # seconds a balance may be logged after the game it belongs to (activity)
 
 
 async def _all(db: Database, sql: str, params: tuple = ()) -> list[dict]:
-    cur = await db.stats_conn.execute(sql, params)
-    return [dict(r) for r in await cur.fetchall()]
+    return [dict(r) for r in await db.stats_conn.execute_fetchall(sql, params)]
 
 
 async def _one(db: Database, sql: str, params: tuple = ()) -> dict:
@@ -74,13 +74,12 @@ async def players(db: Database, guild_id: int) -> list[dict]:
                                 GROUP BY user_id""", (week_start, guild_id))
     play_time = {r["user_id"]: (r["secs"] or 0, r["week"] or 0) for r in played}
     reset = await last_economy_reset(db, guild_id)
-    since_reset = {r["user_id"]: r["w"] for r in await _all(
-        db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? AND ts>=? GROUP BY user_id",
-        (guild_id, reset))} if reset else None
+    bets = await _all(db, """SELECT user_id, SUM(wagered) AS wagered, SUM(CASE WHEN ts >= ? THEN wagered ELSE 0 END) AS w
+                             FROM game_log WHERE guild_id=? GROUP BY user_id""", (reset or 0, guild_id))
+    since_reset = {r["user_id"]: r["w"] for r in bets} if reset else None
     # Everything they ever bet, also before a stats reset (which zeroes users.total_wagered but keeps game_log). The
     # bigger of the two, because the oldest games may predate game_log.
-    logged = {r["user_id"]: r["w"] for r in await _all(
-        db, "SELECT user_id, SUM(wagered) AS w FROM game_log WHERE guild_id=? GROUP BY user_id", (guild_id,))}
+    logged = {r["user_id"]: r["wagered"] for r in bets}
     stats_resets = {r["user_id"]: r["ts"] for r in await _all(
         db, "SELECT user_id, ts FROM stats_resets WHERE guild_id=?", (guild_id,))}
     cruxes = await db.cruxes(guild_id)
@@ -127,21 +126,24 @@ async def overview(db: Database, guild_id: int, period: str) -> dict:
                          (guild_id,))
     in_play = await _one(db, "SELECT COALESCE(SUM(amount),0) AS a FROM counted_escrow WHERE guild_id=?", (guild_id,))
     pot = await _one(db, "SELECT COALESCE(SUM(pot),0) AS p FROM lottery WHERE guild_id=?", (guild_id,))
-    totals = await _one(db, f"""SELECT COUNT(*) AS games, COALESCE(SUM(wagered),0) AS wagered,
-                                       COUNT(DISTINCT user_id) AS players
-                                FROM counted_game_log WHERE {played}""", (guild_id, since))
-    paid = await _one(db, "SELECT COALESCE(SUM(payout),0) AS paid FROM counted_game_log WHERE guild_id=? AND ts>=?",
-                      (guild_id, since))
-    active = {}
-    for key, secs in (("day", 86400), ("week", 7 * 86400)):
-        r = await _one(db, """SELECT COUNT(DISTINCT user_id) AS n FROM counted_balance_log
-                              WHERE guild_id=? AND ts>=? AND source IS NULL""", (guild_id, now - secs))
-        active[key] = r["n"]
-    games = await _all(db, """SELECT game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
-                                     SUM(wagered) AS wagered, SUM(payout) AS paid,
-                                     COUNT(DISTINCT user_id) AS players
-                              FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY game
-                              ORDER BY big_key(SUM(wagered)) DESC""", (guild_id, since))
+    active = await _one(db, """SELECT COUNT(DISTINCT user_id) AS week,
+                                      COUNT(DISTINCT CASE WHEN ts >= ? THEN user_id END) AS day
+                               FROM counted_balance_log WHERE guild_id=? AND ts>=? AND source IS NULL""",
+                        (now - 86400, guild_id, now - 7 * 86400))
+    # one read of the games, per game and player; the totals and the list per game are added up from it
+    by_game: dict[str, dict] = {}
+    players: set[int] = set()
+    for r in await _all(db, """SELECT game, user_id, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
+                                      SUM(wagered) AS wagered, SUM(payout) AS paid
+                               FROM counted_game_log WHERE guild_id=? AND ts>=? GROUP BY game, user_id""",
+                        (guild_id, since)):
+        g = by_game.setdefault(r["game"], {"game": r["game"], "plays": 0, "wagered": 0, "paid": 0, "players": 0})
+        for k in ("plays", "wagered", "paid"):
+            g[k] += r[k]
+        g["players"] += 1
+        if r["plays"]:
+            players.add(r["user_id"])
+    games = sorted(by_game.values(), key=lambda g: g["wagered"], reverse=True)
     money = await _all(db, """SELECT kind, COUNT(*) AS n,
                                      COALESCE(SUM(CASE WHEN big_cmp(amount, 0) > 0 THEN amount END), 0) AS added,
                                      COALESCE(big_neg(SUM(CASE WHEN big_cmp(amount, 0) < 0 THEN amount END)), 0) AS removed
@@ -172,8 +174,8 @@ async def overview(db: Database, guild_id: int, period: str) -> dict:
         "kpis": {
             "held": economy["held"], "in_play": in_play["a"], "accounts": economy["accounts"],
             "active_day": active["day"], "active_week": active["week"],
-            "games": totals["games"], "wagered": totals["wagered"], "paid": paid["paid"],
-            "players": totals["players"], "lottery_pot": pot["p"],
+            "games": sum(g["plays"] for g in games), "wagered": sum(g["wagered"] for g in games),
+            "paid": sum(g["paid"] for g in games), "players": len(players), "lottery_pot": pot["p"],
             "edits": edits["n"], "edits_net": edits["net"],
         },
         "games": games, "money": money, "daily": daily,
@@ -243,7 +245,8 @@ async def edits(db: Database, guild_id: int, limit: int = 50) -> list[dict]:
 async def activity(db: Database, guild_id: int, before: float | None, after: float | None,
                    limit: int = 100) -> list[dict]:
     """Everything that moved credits, newest first: finished games (game_log) and other movements such as daily
-    claims, payments, shop purchases and admin changes (money_log). `before` pages back, `after` gets what's new."""
+    claims, payments, shop purchases and admin changes (money_log). `before` pages back, `after` gets what's new.
+    balance: what the player had right after it (None when it isn't one player's, or there's no record)."""
     cond, params = "", []
     if before is not None:
         cond += " AND ts < ?"
@@ -260,7 +263,12 @@ async def activity(db: Database, guild_id: int, before: float | None, after: flo
                          CASE WHEN kind='pay' THEN big_neg(amount) ELSE amount END, other_id
                   FROM money_log WHERE guild_id=? {cond}
               ) ORDER BY ts DESC LIMIT ?"""
-    rows = await _all(db, sql, (guild_id, *params, guild_id, *params, limit))
+    # The balance is logged just before the game is, but with rounded times and sometimes a moment later.
+    sql = f"""SELECT x.*, (SELECT b.balance FROM balance_log b
+                           WHERE b.guild_id=? AND b.user_id=x.user_id AND b.ts <= x.ts + {BALANCE_SLACK}
+                           ORDER BY b.ts DESC, b.id DESC LIMIT 1) AS balance
+              FROM ({sql}) x ORDER BY x.ts DESC"""
+    rows = await _all(db, sql, (guild_id, guild_id, *params, guild_id, *params, limit))
     for r in rows:
         r["user_id"] = str(r["user_id"]) if r["user_id"] is not None else None
         r["other_id"] = str(r["other_id"]) if r["other_id"] is not None else None

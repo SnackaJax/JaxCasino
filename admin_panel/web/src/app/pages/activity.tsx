@@ -4,7 +4,7 @@ import { BroadcastIcon } from "@phosphor-icons/react"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { api, type ActivityPage as Page, type ActivityRow, type Guild, type Person } from "@/app/api"
-import { GAME_NAMES, MONEY_NAMES, credits, dateTime, displayName, gameName, moneyName, resizable, signed } from "@/app/format"
+import { GAME_NAMES, MONEY_NAMES, credits, creditsUpTo999T, dateTime, displayName, gameName, moneyName, resizable, signed } from "@/app/format"
 import { PlayerAvatar } from "@/app/player-avatar"
 import { TimelineChart, type TimelineChartSeries } from "@/components/data-table/data-table-chart/timeline-chart"
 import { DataTableFilterCommand } from "@/components/data-table/data-table-filter-command"
@@ -27,7 +27,7 @@ import {
 } from "@/lib/table-schema"
 import { cn } from "@/lib/utils"
 
-const PAGE = 200
+const PAGE = 400
 const LIVE_EVERY = 3000
 
 const RESULTS = ["win", "loss", "even", "credit", "debit"] as const
@@ -59,6 +59,7 @@ type Row = {
   bet: number
   payout: number
   change: number
+  balance: number | null
 }
 
 const tableSchema = createTableSchema({
@@ -152,6 +153,22 @@ const tableSchema = createTableSchema({
     .filterable("slider", { min: 0, max: 1000 })
     .sortable(false)
     .size(120),
+  balance: col
+    .number()
+    .label("Balance after")
+    .display("custom", {
+      cell: (v: unknown) =>
+        v === null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="tabular" title={credits(v as number)}>
+            {creditsUpTo999T(v as number)}
+          </span>
+        ),
+    })
+    .notFilterable()
+    .sortable(false)
+    .size(190),
 })
 
 const filterSchema = generateFilterSchema(tableSchema.definition)
@@ -179,12 +196,16 @@ function ActivityCard({ row }: { row: Row }) {
           {signed(row.change)}
         </span>
         {row.bet ? <span className="text-muted-foreground tabular text-[11px]">bet {credits(row.bet)}</span> : null}
+        {row.balance !== null ? (
+          <span className="text-muted-foreground tabular text-[11px]">balance {creditsUpTo999T(row.balance)}</span>
+        ) : null}
       </span>
     </div>
   )
 }
 
-const renderActivityCard = (row: { original: Row }) => <ActivityCard row={row.original} />
+const MemoCard = React.memo(ActivityCard)
+const renderActivityCard = (row: { original: Row }) => <MemoCard row={row.original} />
 
 function toRow(r: ActivityRow, people: Record<string, Person>): Row {
   const who = r.user_id ? (people[r.user_id] ?? { name: null, avatar: null, in_server: false }) : null
@@ -210,8 +231,18 @@ function toRow(r: ActivityRow, people: Record<string, Person>): Row {
     bet: r.wagered ?? 0,
     payout: r.payout ?? 0,
     change: r.delta,
+    balance: r.balance ?? null,
     to,
   }
+}
+
+// The rows of a loaded page are made once: the table only redraws rows that are a new object, so loading more leaves
+// the ones already there alone.
+const pageRows = new WeakMap<Page, Row[]>()
+function rowsOf(p: Page): Row[] {
+  let rows = pageRows.get(p)
+  if (!rows) pageRows.set(p, (rows = p.rows.map((r) => toRow(r, p.people))))
+  return rows
 }
 
 // ---------------------------------------------------------------- the page
@@ -240,7 +271,7 @@ function ActivityTable({ guild }: { guild: Guild }) {
   const [liveSince, setLiveSince] = React.useState<number | null>(null)
   const [fresh, setFresh] = React.useState<Row[]>([])
   const rows = React.useMemo(() => {
-    const older = (query.data?.pages ?? []).flatMap((p) => p.rows.map((r) => toRow(r, p.people)))
+    const older = (query.data?.pages ?? []).flatMap(rowsOf)
     const seen = new Set(fresh.map((r) => r.id))
     return [...fresh, ...older.filter((r) => !seen.has(r.id))]
   }, [query.data, fresh])
@@ -317,6 +348,7 @@ function ActivityTable({ guild }: { guild: Guild }) {
       isLoading={query.isLoading}
       fetchNextPage={query.fetchNextPage}
       hasNextPage={query.hasNextPage}
+      autoLoad
       getRowId={(row) => row.id}
       getRowClassName={getRowClassName}
       renderLiveRow={renderLiveRow as never}
@@ -340,8 +372,8 @@ function ActivityTable({ guild }: { guild: Guild }) {
       }
       footerSlot={
         <p className="text-muted-foreground text-[11px]">
-          Every finished game and every credit movement outside games (claims, payments, shop, admin changes). Scroll
-          down and press Load More for older activity.
+          Every finished game and every credit movement outside games (claims, payments, shop, admin changes), with
+          the player's balance right after it. Older activity loads as you scroll down.
         </p>
       }
     />

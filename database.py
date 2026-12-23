@@ -601,9 +601,19 @@ class Database:
             await self.conn.commit()
             return cur.rowcount == 1
 
-    async def transfer(self, guild_id: int, from_id: int, to_id: int, amount: int) -> bool:
+    async def transfer(self, guild_id: int, from_id: int, to_id: int, amount: int) -> tuple[str, float]:
+        """/pay. Returns (status, when they can pay this person again): "ok", "poor" (can't afford it) or "wait"
+        (they paid this same person less than PAY_COOLDOWN ago)."""
         _check_amount(amount)
-        async with self.lock:
+        async with self.lock:   # checked and paid under one lock, so two quick /pays can't both get through
+            if config.PAY_COOLDOWN:
+                now = time.time()
+                cur = await self.conn.execute(
+                    "SELECT MAX(ts) AS t FROM money_log WHERE guild_id=? AND user_id=? AND other_id=? AND kind='pay' "
+                    "AND ts>?", (guild_id, from_id, to_id, now - config.PAY_COOLDOWN))
+                last = (await cur.fetchone())["t"]
+                if last:
+                    return "wait", last + config.PAY_COOLDOWN
             await self._ensure(guild_id, from_id)
             await self._ensure(guild_id, to_id)
             cur = await self.conn.execute(
@@ -612,14 +622,14 @@ class Database:
             )
             if cur.rowcount != 1:
                 await self.conn.rollback()
-                return False
+                return "poor", 0
             await self.conn.execute(
                 "UPDATE users SET balance = big_add(balance, ?) WHERE guild_id=? AND user_id=?",
                 (amount, guild_id, to_id),
             )
             await self._money(guild_id, from_id, "pay", amount, other_id=to_id)
             await self.conn.commit()
-            return True
+            return "ok", time.time() + config.PAY_COOLDOWN
 
     async def bulk_add(self, guild_id: int, user_ids: list[int], amount: int) -> None:
         """Adds `amount` to every user (negative amounts remove, never below 0)."""

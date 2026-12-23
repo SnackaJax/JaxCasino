@@ -137,7 +137,7 @@ It only listens on this machine (`127.0.0.1`; in Docker the port is published on
 | `/balance [user]` | Show a balance |
 | `/claim` | Claim 400 credits, once every 24h (missed days don't stack) |
 | `/restart` | Broke? Press a button to get 500 credits (see below) |
-| `/pay <user> <amount>` | Send credits to someone |
+| `/pay <user> <amount>` | Send credits to someone (each person once per hour) |
 | `/leaderboard` | The richest players |
 | `/stats [user] [period]` | A player's balance over time as a graph: change and % change, peak and low, biggest drop, where the change came from (games, claims, restarts, shop…) and profit per game. Opens on the last 24 hours; buttons switch between 24 hours, 7 days, 30 days and all time |
 | `/serverstats [period]` | Server-wide stats page: total wagered and paid out, house profit, wagers per game, daily volume, busiest hours, biggest wins and losses, and the economy. Opens on the last 24 hours; buttons switch between 24 hours, 7 days, 30 days and all time |

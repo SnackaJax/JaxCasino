@@ -41,6 +41,8 @@ MIN_BET = _int("MIN_BET", 10)
 RESTART_AMOUNT = _int("RESTART_AMOUNT", 500)
 RESTART_PRESSES = max(1, _int("RESTART_PRESSES", 1))
 RESTART_PAY_BLOCK = max(0, _int("RESTART_PAY_BLOCK_SECONDS", 3600))  # in seconds
+# /pay: after paying someone, a player can't pay that same person again for this many seconds (0 = no limit).
+PAY_COOLDOWN = max(0, _int("PAY_COOLDOWN_SECONDS", 3600))
 MAX_BET = _int("MAX_BET", 0)  # 0 = unlimited
 # Live blackjack: tables above the standard minimum bets (beyond 500M: 1B, 2.5B, 5B, ... without end) can be opened by
 # a player whose balance is at least this many times the table's minimum bet.

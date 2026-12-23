@@ -1,4 +1,6 @@
 """Player economy: balance, daily reward, paying others, leaderboard, stats and help."""
+import math
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -188,7 +190,14 @@ class Economy(commands.Cog):
         except BetError as e:
             await send_error(interaction, str(e))
             return
-        if value <= 0 or not await db.transfer(interaction.guild_id, interaction.user.id, user.id, value):
+        status, again = "poor", 0
+        if value > 0:
+            status, again = await db.transfer(interaction.guild_id, interaction.user.id, user.id, value)
+        if status == "wait":
+            await send_error(interaction, f"You already paid {user.mention} recently. You can pay them again "
+                                          f"<t:{math.ceil(again)}:R>.")
+            return
+        if status != "ok":
             await send_error(interaction, f"You can't afford that. Your balance is {fmt(bal)}.")
             return
         embed = discord.Embed(

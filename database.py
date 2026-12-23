@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS escrow (
     user_id  INTEGER NOT NULL,
     amount NOT NULL,
     game     TEXT    NOT NULL,
-    created  REAL    NOT NULL
+    created  REAL    NOT NULL,
+    bought_in                    -- the first stake; at a poker table the difference with amount is won or lost
 );
 CREATE TABLE IF NOT EXISTS lottery (
     guild_id   INTEGER PRIMARY KEY,
@@ -206,7 +207,7 @@ CREATE TABLE IF NOT EXISTS stats_resets (
 """
 
 
-# Every column that holds credits, per table (boost_log belongs to an optional panel extension).
+# Every column that holds credits, per table.
 MONEY_COLUMNS = {
     "users": ["balance", "total_wagered", "total_won", "biggest_win"],
     "escrow": ["amount"],
@@ -216,7 +217,6 @@ MONEY_COLUMNS = {
     "balance_log": ["balance", "delta"],
     "shop_jobs": ["cost"],
     "admin_log": ["amount", "before", "after"],
-    "boost_log": ["wagered", "payout"],
 }
 
 
@@ -227,6 +227,23 @@ def _check_amount(amount: int) -> None:
         raise ValueError(f"invalid credit amount: {amount!r}")
 
 
+class MoneyLock(asyncio.Lock):
+    """The lock around everything that writes. When the work inside breaks off halfway (an error, or a cancelled task),
+    whatever it hadn't committed is undone, so a change is always saved completely or not at all."""
+
+    def __init__(self, db: "Database"):
+        super().__init__()
+        self._db = db
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        try:
+            if exc_type is not None and self._db.conn is not None:
+                # shielded: a second cancel mustn't stop it (it's already in the connection's queue by then)
+                await asyncio.shield(asyncio.ensure_future(self._db.conn.rollback()))
+        finally:
+            self.release()
+
+
 class Database:
     def __init__(self, path: str):
         self.path = path
@@ -234,7 +251,10 @@ class Database:
         # A second, read-only connection for the statistics (the admin panel, /stats, /serverstats). Those queries take
         # seconds; on `conn` every bet would wait behind them. Never write through it. See _open_stats.
         self.stats_conn: aiosqlite.Connection | None = None
-        self.lock = asyncio.Lock()
+        self.lock = MoneyLock(self)
+        # Extensions that keep credits of players somewhere else: async functions (guild id, user id) -> their worth.
+        # Someone who has credits there isn't broke, so they can't restart.
+        self.holdings_hooks: list = []
         # Extensions that keep their own per-player state and must be cleared by an economy reset too. Each is an
         # object with:
         #   reset_locks()            an async context manager, entered before self.lock (the extension's own locks)
@@ -257,6 +277,10 @@ class Database:
         if new_balance_log:
             await self._rebuild_balance_history()
         await self._migrate_money_log()
+        cur = await self.conn.execute("PRAGMA table_info(escrow)")
+        if "bought_in" not in {r["name"] for r in await cur.fetchall()}:
+            await self.conn.execute("ALTER TABLE escrow ADD COLUMN bought_in")
+            await self.conn.commit()
         await self.conn.executescript(STATS_VIEWS)
         self.stats_conn = await self._open_stats()
 
@@ -618,6 +642,39 @@ class Database:
             await self.conn.commit()
             return cur.rowcount == 1
 
+    async def take_stake(self, guild_id: int, user_id: int, amount: int, game: str) -> int | None:
+        """Takes a bet and puts it on hold (escrow) in one transaction. Returns the escrow id, or None if the player
+        can't afford it."""
+        _check_amount(amount)
+        async with self.lock:
+            await self._ensure(guild_id, user_id)
+            cur = await self.conn.execute(
+                "UPDATE users SET balance = big_sub(balance, ?) WHERE guild_id=? AND user_id=? AND big_cmp(balance, ?) >= 0",
+                (amount, guild_id, user_id, amount))
+            if cur.rowcount != 1:
+                await self.conn.commit()
+                return None
+            cur = await self.conn.execute(
+                "INSERT INTO escrow (guild_id, user_id, amount, game, created, bought_in) VALUES (?, ?, ?, ?, ?, ?)",
+                (guild_id, user_id, amount, game, time.time(), amount))
+            await self.conn.commit()
+            return cur.lastrowid
+
+    async def raise_stake(self, escrow_id: int, guild_id: int, user_id: int, extra: int) -> bool:
+        """Takes `extra` credits more for a running game and adds them to its hold, in one transaction. False if the
+        player can't afford it."""
+        _check_amount(extra)
+        async with self.lock:
+            cur = await self.conn.execute(
+                "UPDATE users SET balance = big_sub(balance, ?) WHERE guild_id=? AND user_id=? AND big_cmp(balance, ?) >= 0",
+                (extra, guild_id, user_id, extra))
+            if cur.rowcount != 1:
+                await self.conn.commit()
+                return False
+            await self.conn.execute("UPDATE escrow SET amount = big_add(amount, ?) WHERE id=?", (extra, escrow_id))
+            await self.conn.commit()
+            return True
+
     async def transfer(self, guild_id: int, from_id: int, to_id: int, amount: int) -> tuple[str, float]:
         """/pay. Returns (status, when they can pay this person again): "ok", "poor" (can't afford it) or "wait"
         (they paid this same person less than PAY_COOLDOWN ago)."""
@@ -689,7 +746,9 @@ class Database:
         """Checks (and with grant=True, performs) a restart for a broke player.
         Returns (status, balance, blocked_until). status is one of:
         "ok" (eligible / granted), "not_broke", "in_game" (credits still in an unfinished game),
-        "paid" (sent credits with /pay recently; blocked_until says when that expires)."""
+        "paid" (sent credits with /pay recently; blocked_until says when that expires),
+        "lost_to_player" (had a restart recently and lost credits to another player since; same), "elsewhere"
+        (credits kept outside the balance, see holdings_hooks)."""
         async with self.lock:
             await self._ensure(guild_id, user_id)
             balance = await self._balance(guild_id, user_id)
@@ -710,6 +769,24 @@ class Database:
             if last_pay:
                 await self.conn.commit()
                 return "paid", balance, last_pay + config.RESTART_PAY_BLOCK
+            # Losing to a friend in a duel or at a poker table moves credits just like /pay: without this, two friends
+            # could turn restart after restart into credits.
+            wait = max(config.RESTART_PAY_BLOCK, config.PAY_COOLDOWN)
+            if wait > 0:
+                cur = await self.conn.execute(
+                    """SELECT MAX(m.ts) AS t FROM money_log m
+                       WHERE m.guild_id=? AND m.user_id=? AND m.kind='restart' AND m.ts>=? AND EXISTS
+                           (SELECT 1 FROM game_log g WHERE g.guild_id=m.guild_id AND g.user_id=m.user_id AND g.ts>=m.ts
+                            AND g.game IN ('duel', 'poker') AND big_cmp(g.payout, g.wagered) < 0)""",
+                    (guild_id, user_id, time.time() - wait))
+                last = (await cur.fetchone())["t"]
+                if last:
+                    await self.conn.commit()
+                    return "lost_to_player", balance, last + wait
+            for hook in self.holdings_hooks:
+                if await hook(guild_id, user_id) >= config.MIN_BET:
+                    await self.conn.commit()
+                    return "elsewhere", balance, 0
             if grant:
                 await self.conn.execute(
                     "UPDATE users SET balance = big_add(balance, ?) WHERE guild_id=? AND user_id=?",
@@ -721,20 +798,20 @@ class Database:
 
     async def record_game(self, guild_id: int, user_id: int, wagered: int, payout: int,
                           game: str = "other") -> None:
-        win = 1 if payout > wagered else 0
-        loss = 1 if payout < wagered else 0
-        profit = max(0, payout - wagered)
         async with self.lock:
             await self._ensure(guild_id, user_id)
-            await self.conn.execute(
-                """UPDATE users SET games_played = games_played + 1, wins = wins + ?, losses = losses + ?,
-                   total_wagered = big_add(total_wagered, ?), total_won = big_add(total_won, ?),
-                   biggest_win = big_max(biggest_win, ?)
-                   WHERE guild_id=? AND user_id=?""",
-                (win, loss, wagered, payout, profit, guild_id, user_id),
-            )
-            await self._log_game(guild_id, user_id, game, wagered, payout)
+            await self._count_game(guild_id, user_id, wagered, payout, game)
             await self.conn.commit()
+
+    async def _count_game(self, guild_id: int, user_id: int, wagered: int, payout: int, game: str) -> None:
+        """A finished game in the player's totals and the game history. Call while holding the lock, before commit."""
+        await self.conn.execute(
+            """UPDATE users SET games_played = games_played + 1, wins = wins + ?, losses = losses + ?,
+               total_wagered = big_add(total_wagered, ?), total_won = big_add(total_won, ?),
+               biggest_win = big_max(biggest_win, ?)
+               WHERE guild_id=? AND user_id=?""",
+            (int(payout > wagered), int(payout < wagered), wagered, payout, max(0, payout - wagered), guild_id, user_id))
+        await self._log_game(guild_id, user_id, game, wagered, payout)
 
     async def leaderboard(self, guild_id: int, limit: int = 10) -> list[aiosqlite.Row]:
         """The richest players, without the ones an admin hid from the leaderboard (admin panel, player page)."""
@@ -750,24 +827,20 @@ class Database:
 
     async def set_leaderboard_hidden(self, guild_id: int, user_id: int, hidden: bool) -> None:
         """Hides a player from /leaderboard (and /serverstats' richest player), or shows them again."""
-        users = await self.leaderboard_hidden(guild_id)
-        if hidden:
-            users.add(int(user_id))
-        else:
-            users.discard(int(user_id))
-        await self.set_setting(guild_id, LEADERBOARD_HIDDEN, sorted(str(u) for u in users))
+        def change(value: list) -> list:
+            users = {int(u) for u in value} - {int(user_id)}
+            return sorted(str(u) for u in (users | {int(user_id)} if hidden else users))
+        await self.update_setting(guild_id, LEADERBOARD_HIDDEN, change, [])
 
     async def stats_excluded(self, guild_id: int) -> set[int]:
         return {int(u) for u in await self.get_setting(guild_id, STATS_EXCLUDED, [])}
 
     async def set_stats_excluded(self, guild_id: int, user_id: int, excluded: bool) -> None:
         """Leaves a player out of /serverstats and the admin panel's stats, or counts them again."""
-        users = await self.stats_excluded(guild_id)
-        if excluded:
-            users.add(int(user_id))
-        else:
-            users.discard(int(user_id))
-        await self.set_setting(guild_id, STATS_EXCLUDED, sorted(str(u) for u in users))
+        def change(value: list) -> list:
+            users = {int(u) for u in value} - {int(user_id)}
+            return sorted(str(u) for u in (users | {int(user_id)} if excluded else users))
+        await self.update_setting(guild_id, STATS_EXCLUDED, change, [])
 
     async def stats_reset_at(self, guild_id: int, user_id: int) -> float | None:
         """When the player last reset their stats, or None if they never did."""
@@ -889,8 +962,8 @@ class Database:
     async def open_escrow(self, guild_id: int, user_id: int, amount: int, game: str) -> int:
         async with self.lock:
             cur = await self.conn.execute(
-                "INSERT INTO escrow (guild_id, user_id, amount, game, created) VALUES (?, ?, ?, ?, ?)",
-                (guild_id, user_id, amount, game, time.time()),
+                "INSERT INTO escrow (guild_id, user_id, amount, game, created, bought_in) VALUES (?, ?, ?, ?, ?, ?)",
+                (guild_id, user_id, amount, game, time.time(), amount),
             )
             await self.conn.commit()
             return cur.lastrowid
@@ -922,7 +995,8 @@ class Database:
             return (await cur.fetchone())["balance"]
 
     async def refund_all_escrow(self) -> list[aiosqlite.Row]:
-        """Refunds bets from games that were interrupted (bot restart). Returns the refunded rows."""
+        """Refunds bets from games that were interrupted (bot restart). Returns the refunded rows. A poker stack that
+        isn't the buy-in any more was won or lost from other players, so that game counts in the statistics."""
         async with self.lock:
             cur = await self.conn.execute("SELECT * FROM escrow")
             rows = await cur.fetchall()
@@ -932,6 +1006,8 @@ class Database:
                     "UPDATE users SET balance = big_add(balance, ?) WHERE guild_id=? AND user_id=?",
                     (r["amount"], r["guild_id"], r["user_id"]),
                 )
+                if r["game"] == "poker" and r["bought_in"] and r["amount"] != r["bought_in"]:
+                    await self._count_game(r["guild_id"], r["user_id"], r["bought_in"], r["amount"], "poker")
             await self.conn.execute("DELETE FROM escrow")
             await self.conn.commit()
             return rows
@@ -952,13 +1028,21 @@ class Database:
             await self.conn.commit()
         return None
 
-    async def set_crux(self, guild_id: int, user_id: int, until: float) -> None:
+    async def set_crux(self, guild_id: int, user_id: int, until: float, shorten: bool = False) -> float:
+        """Starts a crux, or changes the running one: only to a later end, unless `shorten` (an admin). Returns when it
+        ends."""
+        now = time.time()
         async with self.lock:
+            await self.conn.execute("DELETE FROM crux WHERE guild_id=? AND user_id=? AND until<=?", (guild_id, user_id, now))
             await self.conn.execute(
                 """INSERT INTO crux (guild_id, user_id, until, started) VALUES (?, ?, ?, ?)
-                   ON CONFLICT (guild_id, user_id) DO UPDATE SET until=excluded.until""",
-                (guild_id, user_id, until, time.time()))
+                   ON CONFLICT (guild_id, user_id) DO UPDATE SET
+                       until = CASE WHEN ? THEN excluded.until ELSE MAX(crux.until, excluded.until) END""",
+                (guild_id, user_id, until, now, int(shorten)))
+            cur = await self.conn.execute("SELECT until FROM crux WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            until = (await cur.fetchone())["until"]
             await self.conn.commit()
+            return until
 
     async def remove_crux(self, guild_id: int, user_id: int) -> bool:
         """Ends a crux early. Returns whether there was one running."""
@@ -1038,6 +1122,16 @@ class Database:
             )
             await self.conn.commit()
 
+    async def update_setting(self, guild_id: int, key: str, change, default: Any = None) -> Any:
+        """Changes a setting in one step: change(the value now) -> the new value. Two changes at the same moment both
+        count. Returns the new value."""
+        async with self.lock:
+            value = change(await self.get_setting(guild_id, key, default))
+            await self.conn.execute("INSERT OR REPLACE INTO settings (guild_id, key, value) VALUES (?, ?, ?)",
+                                    (guild_id, key, json.dumps(value)))
+            await self.conn.commit()
+            return value
+
     # ---------------------------------------------------------------- lottery
     async def lottery_state(self, guild_id: int) -> aiosqlite.Row:
         async with self.lock:
@@ -1084,26 +1178,58 @@ class Database:
         cur = await self.conn.execute("SELECT * FROM lottery WHERE draw_at <= ?", (time.time(),))
         return await cur.fetchall()
 
-    async def finish_lottery(self, guild_id: int, winner_id: int | None, pot: int, bonus: int = 0) -> None:
-        """Pays the winner (if any) the ticket pot plus the bank's bonus, clears tickets and schedules the next
-        draw. The bonus comes from the house, so only `pot` leaves the lottery table."""
+    async def draw_lottery(self, guild_id: int, bonus: int, choose, due_only: bool = False) -> dict | None:
+        """Draws the lottery in one transaction, so a ticket bought at that very moment is either in this round or in
+        the next, and one round is never drawn twice. choose(user ids, their tickets) picks the winner, who gets the
+        ticket pot plus the bank's bonus. Then the tickets are cleared and the next draw is scheduled.
+        Returns {"winner", "pot", "mine", "total"} (winner None: no tickets were sold), or None when `due_only` and the
+        round isn't due (any more)."""
+        now = time.time()
         async with self.lock:
-            if winner_id is not None:
-                await self._ensure(guild_id, winner_id)
+            await self.conn.execute("INSERT OR IGNORE INTO lottery (guild_id, pot, draw_at) VALUES (?, 0, ?)",
+                                    (guild_id, now + config.LOTTERY_INTERVAL))
+            cur = await self.conn.execute("SELECT pot, draw_at FROM lottery WHERE guild_id=?", (guild_id,))
+            state = await cur.fetchone()
+            if due_only and state["draw_at"] > now:
+                await self.conn.commit()
+                return None
+            tickets = await self.lottery_tickets(guild_id)
+            result = {"winner": None, "pot": state["pot"], "mine": 0, "total": sum(r["tickets"] for r in tickets)}
+            if tickets:
+                winner = choose([r["user_id"] for r in tickets], [r["tickets"] for r in tickets])
+                result |= {"winner": winner, "mine": next(r["tickets"] for r in tickets if r["user_id"] == winner)}
+                await self._ensure(guild_id, winner)
+                prize = state["pot"] + bonus         # the bonus comes from the house
                 await self.conn.execute(
                     "UPDATE users SET balance = big_add(balance, ?) WHERE guild_id=? AND user_id=?",
-                    (pot + bonus, guild_id, winner_id),
-                )
-                await self.conn.execute(
-                    "UPDATE lottery SET pot = big_sub(pot, ?) WHERE guild_id=?", (pot, guild_id)
-                )
-                await self._log_game(guild_id, winner_id, "lottery", 0, pot + bonus)
-            await self.conn.execute("DELETE FROM lottery_tickets WHERE guild_id=?", (guild_id,))
-            await self.conn.execute(
-                "UPDATE lottery SET draw_at=? WHERE guild_id=?",
-                (time.time() + config.LOTTERY_INTERVAL, guild_id),
-            )
+                    (prize, guild_id, winner))
+                await self._log_game(guild_id, winner, "lottery", 0, prize)
+                await self.conn.execute("DELETE FROM lottery_tickets WHERE guild_id=?", (guild_id,))
+                await self.conn.execute("UPDATE lottery SET pot=0 WHERE guild_id=?", (guild_id,))
+            await self.conn.execute("UPDATE lottery SET draw_at=? WHERE guild_id=?",
+                                    (now + config.LOTTERY_INTERVAL, guild_id))
             await self.conn.commit()
+            return result
+
+    async def lottery_totals(self, guild_id: int, user_id: int, since: float = 0) -> dict:
+        """One player's lottery since `since`. The lottery is only in the game history, not in the player's totals."""
+        cur = await self.stats_conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END), 0) AS games,
+                      COALESCE(SUM(wagered), 0) AS wagered, COALESCE(SUM(payout), 0) AS paid
+               FROM game_log WHERE guild_id=? AND user_id=? AND game='lottery' AND ts>=?""", (guild_id, user_id, since))
+        out = dict(await cur.fetchone())
+        cur = await self.stats_conn.execute(
+            """SELECT payout FROM game_log WHERE guild_id=? AND user_id=? AND game='lottery' AND ts>=?
+               ORDER BY big_key(payout) DESC LIMIT 1""", (guild_id, user_id, since))
+        best = await cur.fetchone()
+        return out | {"best": best["payout"] if best else 0}
+
+    async def lost_bets(self, guild_id: int, user_id: int, since: float) -> list[float]:
+        """When the player lost a whole bet, oldest first."""
+        cur = await self.stats_conn.execute(
+            "SELECT ts FROM game_log WHERE guild_id=? AND user_id=? AND ts>=? AND payout=0 ORDER BY ts",
+            (guild_id, user_id, since))
+        return [r["ts"] for r in await cur.fetchall()]
 
     # ------------------------------------------------------------------ stats
     async def balance_history(self, guild_id: int, user_id: int, since: float) -> tuple[int | None, list]:
@@ -1164,7 +1290,7 @@ class Database:
         for pt in raw + [None]:
             if slot and (pt is None or int((pt[0] - t0) / width) != int((slot[0][0] - t0) / width)):
                 lo, hi = min(slot, key=lambda x: x[1]), max(slot, key=lambda x: x[1])
-                keep = sorted({lo, hi, slot[-1]}, key=lambda x: x[0])
+                keep = sorted({lo, hi, slot[-1], *([] if out else slot[:1])}, key=lambda x: x[0])
                 out += keep
                 slot = []
             if pt is not None:

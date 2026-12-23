@@ -58,9 +58,10 @@ import hmac
 import json
 import logging
 import mimetypes
+import re
 import secrets
 import time
-from collections import deque
+from collections import defaultdict, deque
 from urllib.parse import urlencode
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,6 +97,7 @@ DISCORD = "https://discord.com"
 DISCORD_CALLBACK = "/api/auth/discord"
 SESSION_DAYS = 30
 MAX_NOTE = 200
+SLOW_ANSWER_TTL = 180   # seconds the all-time Overview and Games pages keep their answer: it reads the whole history
 # Game switches per server, saved in the settings table (database.get_setting). Each: (default, label for the log).
 # bj_side_mult: blackjack in the Activity pays side bet wins out, then multiplies them; a percentage, one of
 # side_promo.CHOICES (100 = off; utils/side_promo.py, activity/blackjack.py). It replaced the on/off bj_double_side.
@@ -173,6 +175,8 @@ class AdminPanel:
     state_path: Path | None = None                            # sign-in history and session epoch; None: memory only
     runner: web.AppRunner | None = None
     _fails: list[float] = field(default_factory=list)
+    slow_answers: dict[tuple, tuple[float, dict]] = field(default_factory=dict)      # see long_stats
+    slow_locks: dict[tuple, asyncio.Lock] = field(default_factory=lambda: defaultdict(asyncio.Lock))
 
     def __post_init__(self):
         self._key = hmac.new(self.password.encode(), b"jaxcasino-admin-panel-session", hashlib.sha256).digest()
@@ -235,7 +239,7 @@ class AdminPanel:
         if not value or "." not in value:
             return False
         expires, sig = value.split(".", 1)
-        if not expires.isdigit() or int(expires) < time.time():
+        if not expires.isdecimal() or int(expires) < time.time():
             return False
         return hmac.compare_digest(sig, self._sign(int(expires)))
 
@@ -249,7 +253,7 @@ class AdminPanel:
     @staticmethod
     def guild_arg(request: web.Request) -> int:
         raw = request.query.get("guild", "")
-        if not raw.isdigit():
+        if not raw.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         return int(raw)
 
@@ -271,11 +275,15 @@ class AdminPanel:
                 return json_response({"error": "not signed in"}, status=401)
             try:
                 resp = await handler(request)
+            except RecursionError:       # JSON nested thousands deep
+                return json_response({"error": "bad JSON"}, status=400)
             except web.HTTPException as e:
                 if e.status >= 400:
                     return json_response({"error": e.text or e.reason}, status=e.status)
                 raise
             resp.headers["Cache-Control"] = "no-store"
+            if request.method not in ("GET", "HEAD"):
+                self.slow_answers.clear()        # something was changed: show it at once
             if isinstance(resp, web.Response) and resp.body is not None and len(resp.body) > 2048 \
                     and resp.content_type == "application/json" and not resp.prepared:
                 resp.enable_compression()
@@ -315,7 +323,7 @@ class AdminPanel:
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise web.HTTPBadRequest(text="bad JSON")
         given = str(body.get("password", "")) if isinstance(body, dict) else ""
-        if not hmac.compare_digest(given.encode(), self.password.encode()):
+        if not hmac.compare_digest(given.encode(errors="replace"), self.password.encode(errors="replace")):
             self._fails.append(now)
             self.record_signin(request, "password", False, note="wrong password")
             return json_response({"error": "Wrong password."}, status=401)
@@ -462,19 +470,30 @@ class AdminPanel:
         walk(data)
         return found
 
+    async def long_stats(self, make, gid: int, period: str) -> dict:
+        """make(db, server, period), and for all time (which reads the whole history) the answer of a moment ago."""
+        key = (make.__name__, gid)
+        async with self.slow_locks[key]:
+            at, data = self.slow_answers.get(key, (0.0, None))
+            if period == "all" and data is not None and time.monotonic() - at < SLOW_ANSWER_TTL:
+                return data
+            async with self.stats.open() as db:
+                data = await make(db, gid, period)
+            if period == "all":
+                self.slow_answers[key] = (time.monotonic(), data)
+            return data
+
     async def insights(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
         period = self.period_arg(request)
-        async with self.stats.open() as db:
-            data = await insights.overview_extras(db, gid, period)
+        data = await self.long_stats(insights.overview_extras, gid, period)
         data["people"] = self.people(gid, data)
         return json_response(data)
 
     async def games(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
         period = self.period_arg(request)
-        async with self.stats.open() as db:
-            data = await insights.games(db, gid, period)
+        data = await self.long_stats(insights.games, gid, period)
         data["people"] = self.people(gid, data)
         return json_response(data)
 
@@ -497,7 +516,7 @@ class AdminPanel:
 
     def user_arg(self, request: web.Request) -> int:
         raw = request.match_info["user_id"]
-        if not raw.isdigit():
+        if not raw.isdecimal():
             raise web.HTTPBadRequest(text="bad player id")
         return int(raw)
 
@@ -550,7 +569,7 @@ class AdminPanel:
         if not isinstance(body, dict):
             raise web.HTTPBadRequest(text="bad request")
         gid = str(body.get("guild", ""))
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         seconds = parse_duration(str(body.get("duration", "")))
         if seconds is None:
@@ -560,7 +579,7 @@ class AdminPanel:
         if not await queries.player_exists(self.db, int(gid), uid):
             raise web.HTTPNotFound(text="no such player")
         until = time.time() + seconds
-        await self.db.set_crux(int(gid), uid, until)
+        await self.db.set_crux(int(gid), uid, until, shorten=True)
         log.info("Admin panel: crux for %s in %s, %s", uid, gid, describe(seconds))
         try:
             await self.directory.crux_started(int(gid), uid, until)
@@ -576,7 +595,7 @@ class AdminPanel:
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise web.HTTPBadRequest(text="bad JSON")
         gid = str(body.get("guild", "")) if isinstance(body, dict) else ""
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         if not await self.db.remove_crux(int(gid), uid):
             return json_response({"error": "That player doesn't have a crux (any more)."}, status=409)
@@ -593,7 +612,7 @@ class AdminPanel:
         if not isinstance(body, dict) or not isinstance(body.get("excluded"), bool):
             raise web.HTTPBadRequest(text="excluded must be true or false")
         gid = str(body.get("guild", ""))
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         if not await queries.player_exists(self.db, int(gid), uid):
             raise web.HTTPNotFound(text="no such player")
@@ -610,7 +629,7 @@ class AdminPanel:
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise web.HTTPBadRequest(text="bad JSON")
         gid = str(body.get("guild", "")) if isinstance(body, dict) else ""
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         if body.get("confirm") != f"RESET {uid}":
             raise web.HTTPBadRequest(text="the reset wasn't confirmed")
@@ -630,7 +649,7 @@ class AdminPanel:
         if not isinstance(body, dict) or not isinstance(body.get("hidden"), bool):
             raise web.HTTPBadRequest(text="hidden must be true or false")
         gid = str(body.get("guild", ""))
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         if not await queries.player_exists(self.db, int(gid), uid):
             raise web.HTTPNotFound(text="no such player")
@@ -650,7 +669,7 @@ class AdminPanel:
         action = body.get("action")
         amount = body.get("amount")
         note = body.get("note") or None
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         gid = int(gid)
         if action not in ("set", "add", "remove"):
@@ -693,7 +712,7 @@ class AdminPanel:
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise web.HTTPBadRequest(text="bad JSON")
         gid = str(body.get("guild", "")) if isinstance(body, dict) else ""
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         gid = int(gid)
         if body.get("confirm") != self.reset_phrase(gid):
@@ -709,24 +728,34 @@ class AdminPanel:
 
     async def edits(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
-        rows = await queries.edits(self.db, gid, min(int(request.query.get("limit", "50") or 50), 500))
+        rows = await queries.edits(self.db, gid, self.limit_arg(request, 50))
         for r in rows:
             r.update(self.who(gid, r["user_id"]))
         return json_response(rows)
+
+    @staticmethod
+    def limit_arg(request: web.Request, usual: int) -> int:
+        """How many rows the page asks for: 1 to 500."""
+        raw = request.query.get("limit") or str(usual)
+        if not re.fullmatch(r"[0-9]{1,9}", raw) or not int(raw):
+            raise web.HTTPBadRequest(text="bad limit")
+        return min(int(raw), 500)
 
     async def activity(self, request: web.Request) -> web.Response:
         gid = self.guild_arg(request)
 
         def num(key):
-            raw = request.query.get(key)
+            raw, _, last = request.query.get(key, "").partition(",")
+            if last and not re.fullmatch(r"[gm][0-9]{1,18}", last):
+                raise web.HTTPBadRequest(text=f"bad {key}")
             try:
-                return float(raw) if raw else None
+                return (float(raw), last) if raw else None
             except ValueError:
                 raise web.HTTPBadRequest(text=f"bad {key}")
-        limit = min(int(request.query.get("limit", "100") or 100), 500)
+        limit = self.limit_arg(request, 100)
         before, after = num("before"), num("after")
         async with self.stats.open() as db:
-            rows = await queries.activity(db, gid, before, after, limit)
+            rows = await queries.activity(db, gid, before, after and after[0], limit)
         names: dict[str, dict] = {}
         for r in rows:
             for key in ("user_id", "other_id"):
@@ -751,7 +780,7 @@ class AdminPanel:
         if not isinstance(body, dict):
             raise web.HTTPBadRequest(text="bad request")
         gid = str(body.get("guild", ""))
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         key = body.get("key")
         if key not in GAME_SETTINGS:
@@ -777,7 +806,7 @@ class AdminPanel:
     # ------------------------------------------------------------ messages
     async def messages(self, request: web.Request) -> web.Response:
         gid = request.query.get("guild", "")
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         online = getattr(self.directory, "online", None)
         players = online(int(gid)) if online is not None else None
@@ -795,7 +824,7 @@ class AdminPanel:
         if not isinstance(body, dict):
             raise web.HTTPBadRequest(text="bad request")
         gid = str(body.get("guild", ""))
-        if not gid.isdigit():
+        if not gid.isdecimal():
             raise web.HTTPBadRequest(text="guild is missing")
         # line breaks stay (the pages show them), other runs of white space become one space
         text = "\n".join(" ".join(line.split()) for line in str(body.get("text") or "").splitlines()).strip()
@@ -807,7 +836,7 @@ class AdminPanel:
         if game is not None and game not in MESSAGE_GAMES:
             raise web.HTTPBadRequest(text="no such game")
         user = str(body.get("user") or "")
-        if user and not user.isdigit():
+        if user and not user.isdecimal():
             raise web.HTTPBadRequest(text="bad player")
         table = body.get("table")
         if table is not None and (game not in ("poker", "blackjack") or type(table) is not int):
@@ -839,6 +868,8 @@ class AdminPanel:
     # ------------------------------------------------------------ page
     async def page(self, request: web.Request) -> web.StreamResponse:
         rel = request.match_info.get("tail", "")
+        if "\0" in rel:
+            raise web.HTTPNotFound()
         if rel:
             target = (STATIC / rel).resolve()
             if STATIC.resolve() in target.parents and target.is_file():
@@ -888,7 +919,7 @@ class AdminPanel:
         r.add_post("/api/messages", self.send_message)
         r.add_get("/api/economy/reset", self.reset_preview)
         r.add_post("/api/economy/reset", self.reset_economy)
-        r.add_route("*", "/api/{tail:.*}", self._api_404)
+        r.add_routes([web.route("*", "/api/{tail:.*}", self._api_404)])
         r.add_get("/{tail:.*}", self.page)
         return app
 

@@ -1,6 +1,7 @@
 """Instant games: coinflip, dice, roulette and wheel of fortune. (Slots live in cogs/slots.py.)"""
 import asyncio
 import math
+from fractions import Fraction
 
 import discord
 from discord import app_commands
@@ -11,7 +12,7 @@ from utils.checks import gambling_only
 from utils.economy import fmt, fmt_mult, result_color, result_line, send_error, take_bet, tag
 from utils.rng import rng
 from utils.bignum import credits_text, mul_floor
-from utils.views import edit_game, post_game
+from utils.views import post_game, show_result, try_edit
 
 BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
 
@@ -83,7 +84,7 @@ class Instant(commands.Cog):
             color=result_color(wager.stake, payout),
         )
         embed.set_footer(text=f"Bet {credits_text(wager.stake)} on {side.name} · pays {mult}x")
-        await edit_game(interaction, embed=embed)
+        await show_result(interaction, embed=embed)
 
     # ---------------------------------------------------------------- dice
     @app_commands.command(name="dice", description="Roll 1-100. Bet the roll lands over or under your target.")
@@ -94,14 +95,13 @@ class Instant(commands.Cog):
     @gambling_only()
     async def dice(self, interaction: discord.Interaction, bet: str, direction: app_commands.Choice[str],
                    target: app_commands.Range[int, 2, 99]):
-        if direction.value == "under":
-            chance = (target - 1) / 100
-        else:
-            chance = (100 - target) / 100
+        numbers = target - 1 if direction.value == "under" else 100 - target      # how many of the 100 win
+        chance = numbers / 100
         if not 0.01 <= chance <= 0.95:
             await send_error(interaction, "That target gives a win chance outside 1%–95%. Pick another target.")
             return
-        mult = math.floor((1 - config.HOUSE_EDGE) / chance * 100) / 100
+        # in fractions: floats can end just below a whole hundredth and lose it
+        mult = math.floor((1 - Fraction(repr(config.HOUSE_EDGE))) * 10_000 / numbers) / 100
         wager = await take_bet(interaction, bet, "dice")
         if not wager:
             return
@@ -151,7 +151,7 @@ class Instant(commands.Cog):
                          f"You bet on **{name}** ({mult}x)\n\n{result_line(wager.stake, payout, bal)}"),
             color=result_color(wager.stake, payout),
         )
-        await edit_game(interaction, embed=embed)
+        await show_result(interaction, embed=embed)
 
     # --------------------------------------------------------------- wheel
     @app_commands.command(name="wheel", description="Spin the wheel of fortune for a multiplier.")
@@ -166,6 +166,10 @@ class Instant(commands.Cog):
         embed = discord.Embed(title="🎡 Wheel of Fortune", color=discord.Color.blurple(),
                               description=f"{wheel_strip(pos)}\n\n{WHEEL_LEGEND}")
         await post_game(interaction, **tag(interaction.user), embed=embed)
+        # Paid before the wheel turns, so a message that can't be updated never leaves the bet hanging.
+        mult = WHEEL[final]
+        payout = mul_floor(wager.stake, mult)
+        bal = await wager.settle(payout)
         # Spin forward a few frames, slowing down, then land on `final`.
         total = len(WHEEL) * 2 + (final - pos) % len(WHEEL)
         steps = [total // 2, total // 4, total - total // 2 - total // 4]
@@ -173,14 +177,11 @@ class Instant(commands.Cog):
             await asyncio.sleep(0.9)
             pos = (pos + step) % len(WHEEL)
             embed.description = f"{wheel_strip(pos)}\n\n{WHEEL_LEGEND}"
-            await edit_game(interaction, embed=embed)
-        mult = WHEEL[final]
-        payout = mul_floor(wager.stake, mult)
-        bal = await wager.settle(payout)
+            await try_edit(interaction, embed=embed)
         embed.description = (f"{wheel_strip(final)}\n\nLanded on **{fmt_mult(mult)}**\n\n"
                              f"{result_line(wager.stake, payout, bal)}\n\n{WHEEL_LEGEND}")
         embed.color = result_color(wager.stake, payout)
-        await edit_game(interaction, embed=embed)
+        await show_result(interaction, embed=embed)
 
 
 async def setup(bot):

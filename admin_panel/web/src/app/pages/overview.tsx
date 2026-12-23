@@ -72,7 +72,7 @@ export function OverviewPage({ guild }: { guild: Guild }) {
           <Kpi
             label="Players"
             value={o && credits(o.kpis.accounts)}
-            hint={o && `${o.kpis.active_day} active today · ${o.kpis.active_week} this week`}
+            hint={o && `${o.kpis.active_day} today · ${o.kpis.active_week} this week`}
           />
           <Kpi label="Games played" value={o && compact(o.kpis.games)} hint={o && `${o.kpis.players} players took part`} />
           <Kpi label="Wagered" value={o && compact(o.kpis.wagered)} hint={o && `${compact(o.kpis.paid)} paid back`} />

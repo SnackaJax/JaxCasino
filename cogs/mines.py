@@ -1,6 +1,8 @@
 """Mines: a 4x5 grid with hidden mines. Every safe tile raises the multiplier. Cash out before you hit one."""
 import asyncio
 import math
+from fractions import Fraction
+from math import comb
 
 import discord
 from discord import app_commands
@@ -21,10 +23,9 @@ def mines_mult(mines: int, revealed: int) -> float:
     """Fair odds of surviving `revealed` picks, minus the house edge."""
     if revealed == 0:
         return 1.0
-    m = 1 - config.HOUSE_EDGE
-    for i in range(revealed):
-        m *= (TILES - i) / (TILES - mines - i)
-    return m
+    # in fractions: multiplied up in floats, 1.99x would end up just under it and cost a credit
+    odds = Fraction(comb(TILES, revealed), comb(TILES - mines, revealed))
+    return float((1 - Fraction(repr(config.HOUSE_EDGE))) * odds)
 
 
 class Tile(discord.ui.Button):

@@ -49,7 +49,13 @@ def admin_only():
             return True
         raise NotAdmin()
 
+    predicate.admin_only = True
     return app_commands.check(predicate)
+
+
+def is_admin_command(command) -> bool:
+    """Whether only admins can use this command (it carries the admin_only check)."""
+    return any(getattr(check, "admin_only", False) for check in getattr(command, "checks", ()))
 
 
 def gambling_only():

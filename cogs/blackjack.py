@@ -1,4 +1,4 @@
-"""Blackjack: 6-deck shoe, dealer stands on all 17s, blackjack pays 3:2, double and split (up to 10 hands).
+"""Blackjack: 6-deck shoe, dealer stands on all 17s, blackjack pays 3:2, double and split (up to 20 hands).
 
 Every player has their own shoe on each server, dealt down to a quarter before it's shuffled again, the same way a
 table's shoe is dealt in the Activity (activity/blackjack.py). That keeps both ways of playing on the same odds: a

@@ -6,7 +6,7 @@
 import { signIn, retryAfterExpiredSession, go } from './auth.js';
 import { sfx, unlock, isMuted, setMuted, decodeAudio, playBuffer, startRoll, setRoll, stopRoll } from './roulette-sound.js';
 import { say, hush, voiceOn, setVoiceOn, voiceAvailable, linkMute, useServerVoice, configure } from './dealer-voice.js';
-import { fmt, num, BIG_UNITS, huge } from './money.js';
+import { fmt, num, sum, times, BIG_UNITS, huge } from './money.js';
 
 configure({ key: 'roulette-voice', audio: { decodeAudio, playBuffer } });
 linkMute(isMuted);
@@ -29,7 +29,7 @@ const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32,
 const colOf = (n) => (n === 0 ? 'z' : REDS.has(n) ? 'r' : 'b');
 const colName = (n) => (n === 0 ? 'zero' : REDS.has(n) ? 'red' : 'black');
 const PCOL = ['#f3c450', '#36c5f0', '#ff5fa2', '#b6f24a', '#ff9f43', '#a78bfa', '#2dd4bf', '#f87171', '#e879f9', '#93c5fd'];
-const CHIP_COL = ['#8e8a80', '#c9303a', '#1f9d55', '#30343c', '#7c3aed', '#2563eb', '#ea580c', '#db2777', '#0d9488', '#b45309'];
+const CHIP_COL = ['#6f6b62', '#c9303a', '#15803d', '#30343c', '#7c3aed', '#2563eb', '#c2410c', '#be185d', '#0f766e', '#a14a08'];
 const STEP = 360 / 37;
 
 // The board in landscape units (14 x 5); phones turn it upright (5 x 14, zero at the top).
@@ -241,7 +241,7 @@ function renderChips() {
   for (const k of keys) {
     if (!BY[k]) continue;
     const ent = spotEntries(k, mineOnly); if (!ent.length) continue;
-    const total = ent.reduce((a, [, v]) => a + num(v), 0);
+    const total = sum(ent.map(([, v]) => v));
     let bg;
     if (ent.length === 1 && ent[0][0] === myId) bg = `repeating-conic-gradient(${chipColour(total)} 0 30deg,#f6f1e4 30deg 45deg)`;
     else {
@@ -268,7 +268,7 @@ function renderChips() {
       hd.style.opacity = (0.12 + (0.68 * ride[n]) / max).toFixed(2);
     } else if (hd) hd.remove();
   });
-  const mine = Object.values(myBets()).reduce((a, v) => a + num(v), 0);
+  const mine = sum(Object.values(myBets()));
   $('mybet').innerHTML = `Your bet <b>${fmt(mine)}</b>`;
   updateButtons();
   if (tipEl && tipEl.isConnected) showTip(tipEl);   // the open tooltip follows the chips
@@ -289,7 +289,7 @@ function onBets(m) {
   const id = m.id, old = G.bets[id] || {}, now = m.bets || {};
   if (Object.keys(now).length) G.bets[id] = now; else delete G.bets[id];
   const p = G.players.get(id);
-  if (p) p.staked = Object.values(now).reduce((a, v) => a + num(v), 0);
+  if (p) p.staked = sum(Object.values(now));
   else G.players.set(id, { id, name: m.name, colour: m.colour, online: false, avatar: false, staked: 0 });
   const grew = Object.keys(now).filter((k) => num(now[k]) > num(old[k] || 0));
   let wait = 0;
@@ -310,26 +310,27 @@ function ladder() {
   const min = W?.min_bet || 10, out = [];
   let v = min;
   const top = Math.max(num(ME.balance), min * 1e5);
-  while (v <= top && out.length < 60) { out.push(v); v = String(v)[0] === '1' ? v * 5 : v * 2; }
+  while (num(v) <= top && out.length < 60) { out.push(v); v = times(v, String(v)[0] === '1' ? 5 : 2); }
   return out;
 }
 function renderChipRow() {
   const lad = ladder();
   const bal = num(ME.balance);
-  let fit = lad.filter((v) => v <= bal);
+  // no chips above the most any spot takes (when there's a limit): the smaller ones in the row then fit on a number too
+  let fit = lad.filter((v) => num(v) <= bal && (!G.max_win || num(v) <= G.max_win));
   if (fit.length < 6) fit = lad.slice(0, 6);
   const shown = fit.slice(-6);
   if (!chip || !shown.includes(chip)) {
-    chip = shown.filter((v) => v <= Math.max(bal / 20, shown[0])).pop() || shown[0];
+    chip = shown.filter((v) => num(v) <= Math.max(bal / 20, num(shown[0]))).pop() || shown[0];
   }
   $('chiprow').innerHTML = shown.map((v) => {
     const c = CHIP_COL[lad.indexOf(v) % CHIP_COL.length];
-    return `<button class="chipbtn${v === chip ? ' on' : ''}" data-v="${v}" style="--c:${c}" role="radio" aria-checked="${v === chip}" aria-label="Chip ${fmt(v)}"${v > bal ? ' disabled' : ''}><span>${short(v)}</span></button>`;
+    return `<button class="chipbtn${v === chip ? ' on' : ''}" data-v="${v}" style="--c:${c}" role="radio" aria-checked="${v === chip}" aria-label="Chip ${fmt(v)}"${num(v) > bal ? ' disabled' : ''}><span>${short(v)}</span></button>`;
   }).join('');
 }
 $('chiprow').addEventListener('click', (e) => {
   const b = e.target.closest('.chipbtn'); if (!b || b.disabled) return;
-  unlock(); chip = Number(b.dataset.v);
+  unlock(); chip = num(b.dataset.v) > Number.MAX_SAFE_INTEGER ? b.dataset.v : Number(b.dataset.v);   // big ones stay text: exact
   document.querySelectorAll('.chipbtn').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
   if (tab === 'spec') renderPanel();
 });
@@ -680,7 +681,7 @@ function renderPanel() {
     const ch = (c) => c.reduce((a, [, n]) => a + n, 0);
     const calls = Object.entries(W?.calls || {});
     const fav = ME.favs.map((f, i) => {
-      const tot = Object.values(f.bets || {}).reduce((a, v) => a + num(v), 0);
+      const tot = sum(Object.values(f.bets || {}));
       return `<button class="sb fav" data-fav="${i}">${esc(f.name)}<small>${Object.keys(f.bets || {}).length} spots · ${short(tot)}</small>${favEdit ? `<span class="x" data-del="${i}" role="button" aria-label="Delete ${esc(f.name)}">✕</span>` : ''}</button>`;
     }).join('');
     p.innerHTML = `<div class="ph"><span>One tap places the whole bet as normal chips at ${short(chip || 0)} each. Hover to see its numbers on the board.</span></div>
@@ -790,7 +791,9 @@ function drawRT() {
     const [x, y] = mp(...at((i * P) / 37)); const f = n === 0 ? '#0b8a4c' : REDS.has(n) ? '#c3202e' : '#15171b';
     h += `<circle data-n="${n}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${cr.toFixed(1)}" fill="${f}"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" style="font-size:${Math.max(9, cr * 0.8).toFixed(0)}px">${n}</text>`;
   });
-  const lab = (id, t, x) => { const [X, Y] = mp(x, cy); return `<text class="lab" x="${X.toFixed(0)}" y="${Y.toFixed(0)}" style="cursor:pointer;pointer-events:auto" data-sp="${id}">${t}</text>`; };
+  // upright, the track is too narrow for three names next to each other: they go under each other, spread over its length
+  const spread = vert ? Math.max(L / 2 + rr * 0.3, 26) : 0;
+  const lab = (id, t, x) => { const [X, Y] = mp(vert ? (lx + rx) / 2 + (id === 'voisins' ? -spread : id === 'tiers' ? spread : 0) : x, cy); return `<text class="lab" x="${X.toFixed(0)}" y="${Y.toFixed(0)}" style="cursor:pointer;pointer-events:auto" data-sp="${id}">${t}</text>`; };
   if (Wd >= 300) h += lab('voisins', 'Voisins', lx + rr * 0.3) + lab('orph', 'Orphelins', (lx + rx) / 2) + lab('tiers', 'Tiers', rx - rr * 0.3);
   rt.innerHTML = h;
   hooks.render?.();

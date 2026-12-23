@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import math
 import sys
-from utils.bignum import credits_text, mul_floor, mul_round
+from utils.bignum import credits_text, mul_floor, mul_round, neat
 
 VW = VH = 8                     # the whole vault
 N = VW * VH
@@ -590,11 +590,11 @@ class Round:
         for i in order:
             if not free:
                 break
-            who = free[turn % len(free)]
+            turn %= len(free)
+            who = free[turn]
             opened.append({"who": who, "locker": i})
             if lockers[i] == "alarm":
-                free.remove(who)
-                turn = turn % len(free) if free else 0
+                free.remove(who)      # the next in line moves up to this place, so it's their turn
             else:
                 x += lockers[i]
                 turn += 1
@@ -648,7 +648,7 @@ def scale(mode: str, rtp: float, bet: int | None = None, stake: int | None = Non
 
 
 def credits(bet: int, x: float, sc: float) -> int:
-    return mul_floor(bet, x, sc, eps=1e-9)
+    return mul_floor(bet, neat(x), sc, eps=1e-9)
 
 
 def payout(bet: int, stake: int, rnd: Round, rtp: float) -> int:

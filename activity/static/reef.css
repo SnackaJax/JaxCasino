@@ -98,7 +98,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 .play.port .meter-fill { top: 2px; bottom: 2px; left: 2px; width: 0; background: linear-gradient(90deg, #1bb5c9, var(--aqua) 60%, #c9fff7); }
 .meter.over .meter-fill { background: linear-gradient(0deg, #8f4fe0, var(--kraken) 60%, #f0d9ff); box-shadow: 0 0 14px rgba(178, 107, 255, .8); }
 .play.port .meter.over .meter-fill { background: linear-gradient(90deg, #8f4fe0, var(--kraken) 60%, #f0d9ff); }
-.meter-mark { position: absolute; font-size: 9px; font-weight: 800; letter-spacing: 1px; color: var(--muted); }
+.meter-mark { position: absolute; font-size: 10.5px; font-weight: 800; letter-spacing: .5px; color: var(--muted); }
 .meter-mark::before { content: ""; position: absolute; background: rgba(236, 251, 255, .6); }
 .play.land .meter-mark { left: 100%; transform: translateY(100%); padding: 3px 0 0 4px; }   /* the label hangs below its line */
 .play.land .meter-mark::before { left: -24px; width: 26px; height: 2px; top: 0; }
@@ -273,6 +273,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   .controls { gap: 8px; padding-left: 8px; padding-right: 8px; }
   .left-box { flex-direction: column-reverse; gap: 4px; align-items: stretch; }
   .buy-btn { padding: 4px 8px; font-size: 11px; }
+  .buy-btn, .toggle { min-height: 38px; }     /* big enough for a thumb */
   .right-box { flex-direction: column-reverse; gap: 4px; align-items: stretch; }
   .toggles { flex-direction: row; gap: 4px; }
   .toggle { padding: 4px 8px; font-size: 11px; flex: 1; }

@@ -31,7 +31,7 @@ export function MoneyPie({ players, onPick }: { players: Player[]; onPick?: (p: 
     if (restTotal > 0) {
       out.push({
         key: "rest",
-        label: `${rest.length} other players`,
+        label: `${rest.length} others`,
         value: restTotal,
         color: "var(--chart-other)",
         count: rest.length,

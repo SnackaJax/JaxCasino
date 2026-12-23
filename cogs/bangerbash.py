@@ -98,7 +98,8 @@ def paytable_embed() -> discord.Embed:
         f"**Turn up the heat** — before playing, gamble up to {E.MAX_GAMBLES} times: win and the feature climbs a "
         "rung, lose and it drops one (from Hot Potato, the bonus burns). The odds are set so a gamble is "
         "worth exactly what you risk.\n\n"
-        f"Maximum win {credits_text(E.MAX_WIN)}x per spin. Returns {rtp() * 100:g}% of bets on average."
+        f"Maximum win {credits_text(E.MAX_WIN)}x per spin. Returns {rtp() * 100:g}% of bets on average. "
+        "Wins are rounded down to whole credits, so bets under about 100 pay back a little less."
         + ("\n\n**Bonus buys** — one spin that is sure to land the grills, straight into the Grill Bonus: "
            + "; ".join(f"**{b['name']}** ({b['grills']} grills) {E.PRICES[k]:g}x your bet, pays back "
                        f"{E.buy_rtp(k, rtp()) * 100:.1f}%" for k, b in E.BUYS.items())

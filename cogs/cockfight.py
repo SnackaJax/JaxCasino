@@ -14,7 +14,7 @@ from utils.economy import fmt, result_color, result_line, send_error, take_bet, 
 from utils.rng import rng
 from utils.shop import get_prices, price_text
 from utils.bignum import credits_text, mul_floor
-from utils.views import edit_game, post_game
+from utils.views import post_game, show_result, try_edit
 
 log = logging.getLogger("jaxcasino.cockfight")
 
@@ -67,12 +67,12 @@ class Cockfight(commands.Cog):
         if key in self.fighting:
             await send_error(interaction, "Your chicken is already in a fight!")
             return
-        chicken = await db.get_chicken(gid, uid)
-        if chicken is None:
-            await self._no_chicken(interaction)
-            return
-        self.fighting.add(key)
+        self.fighting.add(key)      # before anything waits, so a second command can't slip in
         try:
+            chicken = await db.get_chicken(gid, uid)
+            if chicken is None:
+                await self._no_chicken(interaction)
+                return
             await self._fight(interaction, bet, chicken["wins"])
         finally:
             self.fighting.discard(key)
@@ -92,12 +92,7 @@ class Cockfight(commands.Cog):
         embed.set_footer(text=f"Bet {credits_text(wager.stake)}")
         await post_game(interaction, **tag(interaction.user), embed=embed)
 
-        for line in rng.sample(ACTION, 2):
-            await asyncio.sleep(1.2)
-            embed.description = f"{header}\n\n{line.format(opp=opp)}"
-            await edit_game(interaction, embed=embed)
-        await asyncio.sleep(1.2)
-
+        # Decided and paid before the show, so a message that can't be updated never leaves the bet hanging.
         won = rng.random() < chance
         if won:
             new_wins = await db.chicken_won(gid, uid)
@@ -114,9 +109,14 @@ class Cockfight(commands.Cog):
         bal = await wager.settle(payout)
         log.info("cockfight: user %s's chicken (%d wins, %.0f%%) %s", uid, wins, chance * 100,
                  "won" if won else "died")
+        for line in rng.sample(ACTION, 2):
+            await asyncio.sleep(1.2)
+            embed.description = f"{header}\n\n{line.format(opp=opp)}"
+            await try_edit(interaction, embed=embed)
+        await asyncio.sleep(1.2)
         embed.description = f"{header}\n\n{outcome}\n\n{result_line(wager.stake, payout, bal)}"
         embed.color = result_color(wager.stake, payout)
-        await edit_game(interaction, embed=embed)
+        await show_result(interaction, embed=embed)
 
     @app_commands.command(name="chicken", description="Check on your (or someone else's) fighting chicken.")
     async def chicken(self, interaction: discord.Interaction, user: discord.Member | None = None):

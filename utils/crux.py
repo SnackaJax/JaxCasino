@@ -23,7 +23,7 @@ def parse_duration(text: str) -> int | None:
         pos = m.end()
     if pos != len(s) or total <= 0:
         return None
-    return int(total)
+    return int(min(total, MAX_SECONDS + 1))     # too long is too long, however many digits were typed
 
 
 def describe(seconds: float) -> str:

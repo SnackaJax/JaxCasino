@@ -5,7 +5,7 @@
 body.lightning, .lightning #app { background: radial-gradient(ellipse at 50% 0%, #1b2552, #070b1c 70%); }
 .lightning .logo { color: var(--bolt2); text-transform: uppercase; flex: 0 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 480px) { .lightning .logo { font-size: 14px; letter-spacing: 1px; } }
+@media (max-width: 480px) { .lightning .logo { font-size: 13px; letter-spacing: 1px; line-height: 1.1; white-space: normal; } }   /* the long name on two lines */
 .lightning .logo i { color: #ffd34d; }
 
 .cell.n.struck { box-shadow: 0 0 0 calc(var(--u) * .06) var(--bolt), 0 0 calc(var(--u) * .45) calc(var(--u) * .08) rgba(143, 233, 255, .75);

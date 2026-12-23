@@ -657,9 +657,19 @@ $('raiseBtn').addEventListener('click', () => {
 });
 $('sitBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'sit' }); });
 $('startBtn').addEventListener('click', () => { unlock(); sfx.click(); send({ type: 'start' }); });
+let leaveAsked = 0;
 $('leaveBtn').addEventListener('click', () => {
   unlock(); sfx.click();
   const me = T && T.you >= 0 ? T.seats[T.you] : null;
+  // with cards in a running hand it costs the hand, so that takes a second click
+  // (the newest state decides: while the cards are turned over, the one on screen is still the hand before that)
+  const now = newest && newest.id && newest.you >= 0 ? newest.seats[newest.you] : null;
+  if (now && !now.leaving && newest.phase === 'playing' && now.in_hand && !now.folded && !now.all_in && Date.now() - leaveAsked > 5000) {
+    leaveAsked = Date.now();
+    toast('Leaving folds this hand. Click Leave table again to fold and leave.');
+    return;
+  }
+  leaveAsked = 0;
   send({ type: me && me.leaving ? 'stay' : 'leave' });
 });
 $('backBtn').addEventListener('click', () => { sfx.click(); send({ type: 'watch', table: null }); });
@@ -788,7 +798,9 @@ function showChat(m) {
 // drawn straight away to catch up).
 let queue = Promise.resolve();
 let pending = 0;
+let newest = null;        // the last state that came in, also while an animation before it still runs
 function enqueue(st) {
+  newest = st;
   pending++;
   queue = queue.then(() => showState(st)).catch((e) => console.error(e)).finally(() => { pending--; });
 }

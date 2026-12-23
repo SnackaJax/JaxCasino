@@ -1,7 +1,7 @@
 """Multiplayer blackjack inside the Discord Activity: several players at one table, each against the dealer.
 
 The rules are the same as /blackjack in chat (cogs/blackjack.py): a 6-deck shoe, the dealer stands on all 17s,
-blackjack pays 3:2, double on any two cards, split pairs up to 10 hands (split aces get one card each), and the
+blackjack pays 3:2, double on any two cards, split pairs up to 20 hands (split aces get one card each), and the
 dealer's face-up card comes from the same shoe rule (cogs.blackjack.draw_upcard). The chat game deals every player
 from a shoe of their own that's dealt down to RESHUFFLE_AT like a table's, so both ways of playing have the same odds.
 
@@ -49,7 +49,6 @@ describing what just happened, for the page's animations), "chat" (someone at yo
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import time
@@ -62,7 +61,7 @@ import config
 from cogs.blackjack import MAX_HANDS, card_value, draw_upcard, hand_value, is_blackjack
 from utils.cards import Card, new_deck
 from utils.economy import Wager
-from activity.fatal import refuse
+from activity.fatal import parse_json, refuse
 from utils.bignum import mul_floor
 from utils import bignum
 from utils import side_promo
@@ -78,6 +77,7 @@ BET_TIME = 15                 # seconds of betting after the first bet of a roun
 TURN_TIME = 20                # seconds a player has to act on a hand
 MAX_TIMEOUTS = 2              # turns timed out in a row before a player is taken off the table
 SIT_OUT_LIMIT = 5             # rounds in a row without a bet before a player is taken off the table
+AWAY_RECHECK = 5              # seconds between looks at someone who is away but still has cards on the table
 OFFLINE_GRACE = 60            # seconds a player who closed the Activity keeps an empty seat (no bet) between rounds
 MAX_TABLES = 8                # per server
 MAX_SEATS = 20
@@ -476,6 +476,7 @@ class Table:
     async def leave_seats(self, seats: list[Seat]) -> str:
         """Leaves some of one player's seats: at once when nothing is in play there, else after the round."""
         texts = [await self.request_leave(s) for s in seats if s in self.seats and self.phase != "closed"]
+        await self.maybe_start()      # they may have been the last one who hadn't pressed Deal
         if len(texts) == 1:
             return texts[0]
         if any("once this round is paid" in t for t in texts):
@@ -1057,7 +1058,6 @@ class Viewer:
     avatar: bool
     sockets: set = field(default_factory=set)
     watching: int | None = None
-    chats: list = field(default_factory=list)   # when this player last used quick chat
 
 
 class Room:
@@ -1068,6 +1068,8 @@ class Room:
         self.guild_id = guild_id
         self.tables: dict[int, Table] = {}
         self.viewers: dict[int, Viewer] = {}
+        self.chats: dict[int, list[float]] = {}     # user id -> when they last chatted (kept when they reopen the page)
+        self.tasks: set[asyncio.Task] = set()
         self.next_id = 1
         self.side_pct = side_promo.OFF   # the server's side bet multiplier in percent (read when the room opens)
 
@@ -1146,9 +1148,9 @@ class Room:
                 raise Rejected("This server has the most blackjack tables it can have open. Join one of them.")
             t = Table(self, self.next_id, v.user_id, v.name, min_bet, max_players, speed)
             self.next_id += 1
+            self.tables[t.id] = t      # before sitting down, so opening one on a second device sees this table
             async with t.lock:
                 await t.add_player(v.user_id, v.name, v.avatar, max_players // 2)
-                self.tables[t.id] = t
                 v.watching = t.id
                 await t.push()
             log.info("Blackjack (Activity): user %s opened %stable %s (bets %s-%s, %s seats) in guild %s", v.user_id,
@@ -1266,10 +1268,10 @@ class Room:
         elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
             raise Rejected("Invalid chat.")
         now = time.monotonic()
-        v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
-        if len(v.chats) >= CHAT_BURST or (v.chats and now - v.chats[-1] < CHAT_GAP):
+        chats = self.chats[v.user_id] = [x for x in self.chats.get(v.user_id, ()) if now - x < CHAT_WINDOW]
+        if len(chats) >= CHAT_BURST or (chats and now - chats[-1] < CHAT_GAP):
             raise Rejected("Easy there! One at a time.")
-        v.chats.append(now)
+        chats.append(now)
         seat = t.seat_of(v.user_id)
         data = {"type": "chat", "table": t.id, "from": str(v.user_id), "name": v.name,
                 "seat": t.index_of(seat) if seat else -1}
@@ -1285,18 +1287,23 @@ class Room:
         seats = t.seats_of(user_id) if t else []
         if not seats:
             return
+        since = None if online else time.time()
         for s in seats:
-            s.offline_since = None if online else time.time()
+            s.offline_since = since
         if not online:
-            asyncio.create_task(self._drop_later(t, user_id))
+            task = asyncio.create_task(self._drop_later(t, user_id, since))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
 
-    async def _drop_later(self, t: Table, user_id: int) -> None:
+    async def _drop_later(self, t: Table, user_id: int, since: float) -> None:
+        """Frees the seats of someone who stays away: after a while, or once the round they're in is over."""
         await asyncio.sleep(OFFLINE_GRACE + 1)
-        if t.id not in self.tables or user_id in self.viewers:
-            return
-        async with t.lock:
-            if t.phase != "closed":
+        while t.id in self.tables and any(s.offline_since == since for s in t.seats_of(user_id)):
+            async with t.lock:
+                if t.phase == "closed":
+                    return
                 await t.drop_if_away(user_id)
+            await asyncio.sleep(AWAY_RECHECK)
 
 
 class BlackjackHub:
@@ -1347,7 +1354,7 @@ class BlackjackHub:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "blackjack")
             if problem:
                 await refuse(ws, problem)
@@ -1384,7 +1391,7 @@ class BlackjackHub:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":

@@ -43,6 +43,7 @@ class Seat:
         self.folded = False
         self.all_in = False
         self.acted = False
+        self.acted_at: int | None = None  # the bet to match when they last acted in this betting round
         self.leaving = False
         self.timeouts = 0
 
@@ -55,6 +56,7 @@ class Seat:
         self.bet = self.committed = 0
         self.in_hand = True
         self.folded = self.all_in = self.acted = False
+        self.acted_at = None
 
     def put(self, amount: int) -> int:
         amount = min(amount, self.stack)
@@ -90,6 +92,7 @@ class PokerTable:
         self.hand_no = 0
         self.actions: list[str] = []
         self.last_result = ""
+        self.last_hands = ""              # everyone's cards at the last showdown
         self.result_short = ""            # one-line result shown on the table image
         self.reveal: dict[int, str] = {}  # user id -> hand name, for cards shown at showdown
         self.won: dict[int, int] = {}     # user id -> chips won last hand
@@ -119,6 +122,11 @@ class PokerTable:
     def live(self) -> list[Seat]:
         return [s for s in self.seats if s.in_hand and not s.folded]
 
+    def can_raise(self, s: Seat) -> bool:
+        """Someone who already acted may only raise again after a full raise. An all-in for less than the minimum raise
+        doesn't reopen the betting (several small ones that add up to a full raise do)."""
+        return s.acted_at is None or self.current_bet - s.acted_at >= self.min_raise
+
     def next_from(self, i: int, pred) -> int:
         n = len(self.seats)
         for k in range(1, n + 1):
@@ -139,10 +147,10 @@ class PokerTable:
             return "You're already at this table."
         if len(self.seats) >= self.max_players:
             return "This table is full."
-        if not await self.db.try_debit(self.guild_id, member.id, self.buy_in):
+        escrow_id = await self.db.take_stake(self.guild_id, member.id, self.buy_in, "poker")
+        if escrow_id is None:
             bal = await self.db.get_balance(self.guild_id, member.id)
             return f"The buy-in is {fmt(self.buy_in)} but you only have {fmt(bal)}."
-        escrow_id = await self.db.open_escrow(self.guild_id, member.id, self.buy_in, "poker")
         self.seats.append(Seat(member, self.buy_in, escrow_id))
         self.note(f"➕ {member.display_name} sat down")
         return None
@@ -153,6 +161,9 @@ class PokerTable:
         if balance < config.MIN_BET:
             offer_later(self.channel, self.db, self.guild_id, seat.user.id)
         await self.db.record_game(self.guild_id, seat.user.id, seat.bought_in, seat.stack, "poker")
+        # The button stays where it was: when it or a seat before it goes, everyone behind it moves up a place.
+        if self.seats.index(seat) <= self.dealer:
+            self.dealer -= 1
         self.seats.remove(seat)
         if seat.user.id == self.host_id and self.seats:
             self.host_id = self.seats[0].user.id
@@ -160,8 +171,10 @@ class PokerTable:
     async def request_leave(self, seat: Seat) -> str:
         if self.phase == "playing" and seat.in_hand:
             seat.leaving = True
+            if seat.all_in and not seat.folded:
+                return "You're all in, so your hand plays on. You'll be cashed out when it ends."
             if not seat.folded:
-                if self.seats[self.turn] is seat:
+                if self.turn >= 0 and self.seats[self.turn] is seat:
                     self.apply(seat, "fold")
                     await self.advance()
                 else:
@@ -187,9 +200,6 @@ class PokerTable:
     # ----------------------------------------------------------- hand flow
     async def start_hand(self) -> None:
         self.next_task = None
-        old_ids = [s.user.id for s in self.seats]
-        old_dealer = old_ids[self.dealer] if 0 <= self.dealer < len(old_ids) else None
-
         for s in list(self.seats):
             if s.leaving or s.stack <= 0 or self.closing:
                 if s.stack <= 0 and not s.leaving:
@@ -207,18 +217,11 @@ class PokerTable:
             await self.render()
             return
 
-        # Move the dealer button to the next player still seated.
-        if old_dealer is None:
+        # Move the dealer button to the next player still seated (cash_out keeps it in place when someone leaves).
+        if self.hand_no == 0:
             self.dealer = rng.randrange(len(self.seats))
         else:
-            start = old_ids.index(old_dealer)
-            ids = [s.user.id for s in self.seats]
-            self.dealer = 0
-            for k in range(1, len(old_ids) + 1):
-                uid = old_ids[(start + k) % len(old_ids)]
-                if uid in ids:
-                    self.dealer = ids.index(uid)
-                    break
+            self.dealer = (self.dealer + 1) % len(self.seats)
 
         self.phase = "playing"
         self.hand_no += 1
@@ -266,17 +269,20 @@ class PokerTable:
         elif action == "allin":
             target = seat.bet + seat.stack
             if target > self.current_bet:
-                return self._raise(seat, target)
+                return self._raise(seat, target)     # refused when the betting isn't open for them
             paid = seat.put(seat.stack)
             self.note(f"📞 {seat.name} calls {credits_text(paid)} (all-in)")
         elif action == "raise":
             return self._raise(seat, raise_to)
         seat.acted = True
+        seat.acted_at = self.current_bet
         return None
 
     def _raise(self, seat: Seat, target: int) -> str | None:
         max_to = seat.bet + seat.stack
         min_to = self.current_bet + self.min_raise
+        if not self.can_raise(seat):
+            return "You can only call or fold: the last all-in was less than a full raise."
         if target <= self.current_bet:
             return f"You must raise to more than {credits_text(self.current_bet)}."
         if target > max_to:
@@ -292,6 +298,7 @@ class PokerTable:
             if s is not seat and self.can_act(s):
                 s.acted = False
         seat.acted = True
+        seat.acted_at = target
         self.note(f"⬆️ {seat.name} {verb} {credits_text(target)}" + (" (all-in)" if seat.all_in else ""))
         return None
 
@@ -315,6 +322,7 @@ class PokerTable:
         for s in self.seats:
             s.bet = 0
             s.acted = False
+            s.acted_at = None
         self.current_bet = 0
         self.min_raise = self.bb
         if self.street == "river":
@@ -374,6 +382,9 @@ class PokerTable:
         scores = {id(s): best_hand(s.hole + self.board)[0] for s in live}
         lines = [f"{s.name}: {show(s.hole)} — {hand_name(scores[id(s)])}" for s in self.order_from_dealer(live)]
         pots = self.build_pots()
+        # What nobody matched of the highest bet comes back; the rest of a pot with one player left is a win.
+        put_in = sorted((s.committed for s in self.seats), reverse=True)
+        uncalled = put_in[0] - put_in[1]
         results = []
         self.reveal = {s.user.id: hand_name(scores[id(s)]) for s in live}
         self.won = {}
@@ -388,7 +399,12 @@ class PokerTable:
             winners[0].stack += rem
             pot_name = "Pot" if len(pots) == 1 else ("Main pot" if i == 0 else f"Side pot {i}")
             if len(eligible) == 1:
-                results.append(f"↩️ {winners[0].name} gets back {credits_text(amount)} (uncalled)")
+                if won := amount - uncalled:
+                    results.append(f"🏆 **{winners[0].name}** wins {pot_name.lower()} of {credits_text(won)}, "
+                                   "the others folded")
+                    self.won[winners[0].user.id] = self.won.get(winners[0].user.id, 0) + won
+                if uncalled:
+                    results.append(f"↩️ {winners[0].name} gets back {credits_text(uncalled)} (uncalled)")
             else:
                 names = ", ".join(w.name for w in winners)
                 verb = "split" if len(winners) > 1 else "wins"
@@ -396,7 +412,8 @@ class PokerTable:
                                + (f" (rake {credits_text(rake)})" if rake else ""))
                 for w in winners:
                     self.won[w.user.id] = self.won.get(w.user.id, 0) + share + (rem if w is winners[0] else 0)
-        self.last_result = "\n".join(results) + "\n\n" + "\n".join(lines)
+        self.last_result = "\n".join(results)
+        self.last_hands = "\n".join(lines)
         names = {s.user.id: s.name for s in self.seats}
         if len(self.won) == 1:
             uid, amt = next(iter(self.won.items()))
@@ -411,6 +428,7 @@ class PokerTable:
         self.won = {winner.user.id: amount}
         self.result_short = f"{winner.name} wins {credits_text(amount)} — everyone else folded"
         self.last_result = f"🏆 **{winner.name}** wins {credits_text(amount)} — everyone else folded."
+        self.last_hands = ""
         await self.end_hand()
 
     async def end_hand(self) -> None:
@@ -443,7 +461,7 @@ class PokerTable:
         embed = discord.Embed(title="♠️ Poker table closed", description=f"{reason}\nAll players were cashed out.",
                               color=discord.Color.light_grey())
         if self.last_result:
-            embed.add_field(name="Last hand", value=self.last_result[:1024], inline=False)
+            self.add_result(embed, "Last hand")
         if self.message:
             try:
                 await self.message.edit(embed=embed, attachments=[], view=None)
@@ -498,6 +516,14 @@ class PokerTable:
                 log.exception("Poker advance after timeout failed")
 
     # ------------------------------------------------------------ display
+    def add_result(self, embed: discord.Embed, name: str) -> None:
+        """The last hand's pots and cards, in fields of their own (Discord allows 1,024 characters in each)."""
+        for title, value in ((name, self.last_result), ("Cards", self.last_hands)):
+            if len(value) > 1024:
+                value = value[:1020].rsplit("\n", 1)[0] + "\n…"
+            if value:
+                embed.add_field(name=title, value=value, inline=False)
+
     def embed(self) -> discord.Embed:
         """Short text under the table image: whose turn it is, recent actions, and the last result."""
         embed = discord.Embed(title="♠️ Texas Hold'em", color=discord.Color.dark_green())
@@ -519,7 +545,7 @@ class PokerTable:
         if self.actions and self.phase == "playing":
             embed.add_field(name="Last actions", value="\n".join(self.actions[-4:]), inline=False)
         if self.last_result and self.phase in ("between", "waiting"):
-            embed.add_field(name=f"Hand #{self.hand_no} result", value=self.last_result[:1024], inline=False)
+            self.add_result(embed, f"Hand #{self.hand_no} result")
         footer = (f"Buy-in {credits_text(self.buy_in)} · {len(self.seats)}/{self.max_players} seats · "
                   f"{TURN_TIME}s per turn · 🃏 My cards shows your hand")
         if config.POKER_RAKE:
@@ -646,7 +672,8 @@ class PokerView(BaseView):
             to_call = t.current_bet - s.bet
             self.call_btn.label = "Check" if to_call <= 0 else f"Call {credits_text(min(to_call, s.stack))}"
             self.raise_btn.label = "Raise" if t.current_bet else "Bet"
-            self.raise_btn.disabled = s.stack <= to_call
+            self.raise_btn.disabled = s.stack <= to_call or not t.can_raise(s)
+            self.allin_btn.disabled = s.stack > to_call and not t.can_raise(s)
             self.allin_btn.label = f"All-in ({credits_text(s.stack)})"
         else:
             self.call_btn.label = "Check / Call"
@@ -663,6 +690,9 @@ class PokerView(BaseView):
             if t.phase != "playing" or t.turn < 0 or seat is None or t.seats[t.turn] is not seat:
                 return await interaction.response.send_message("It's not your turn.", ephemeral=True)
             if action == "raise":
+                if not t.can_raise(seat):
+                    return await interaction.response.send_message(
+                        "You can only call or fold: the last all-in was less than a full raise.", ephemeral=True)
                 return await interaction.response.send_modal(RaiseModal(t, seat))
             await interaction.response.defer()
             err = t.apply(seat, action)
@@ -760,7 +790,9 @@ class Poker(commands.Cog):
         self.tables: dict[int, PokerTable] = {}
 
     def table_of(self, user_id: int) -> PokerTable | None:
-        return next((t for t in self.tables.values() if t.seat_of(user_id)), None)
+        """Their table, also one they're opening right now."""
+        return next((t for t in self.tables.values()
+                     if t.seat_of(user_id) or (not t.seats and t.host_id == user_id)), None)
 
     async def crux_started(self, guild_id: int, user_id: int) -> None:
         """A seated player started a crux: they can finish the hand they're in, then they're cashed out."""
@@ -791,10 +823,17 @@ class Poker(commands.Cog):
         if bb > buy_in // 2:
             return await send_error(interaction, "The big blind must be at most half the buy-in.")
         table = PokerTable(self, interaction.channel, interaction.user, buy_in, max(1, bb // 2), bb, max_players)
-        err = await table.add_player(interaction.user)
+        self.tables[interaction.channel_id] = table      # before the buy-in, so a second table can't come in between
+        err = None
+        try:
+            async with table.lock:
+                err = await table.add_player(interaction.user)
+        finally:
+            if err or not table.seats:
+                self.tables.pop(interaction.channel_id, None)
+                table.phase = "closed"
         if err:
             return await send_error(interaction, err)
-        self.tables[interaction.channel_id] = table
         table.view.refresh()
         try:
             embed, file = await table.payload()
@@ -802,7 +841,9 @@ class Poker(commands.Cog):
                 await interaction.response.send_message(**tag(interaction.user), embed=embed, file=file, view=table.view)
             else:
                 await interaction.response.send_message(**tag(interaction.user), embed=embed, view=table.view)
-            table.message = await interaction.original_response()
+            # As a normal message: the command's own answer can only be edited for 15 minutes.
+            sent = await interaction.original_response()
+            table.message = interaction.channel.get_partial_message(sent.id)
         except Exception:
             # The table never appeared: remove it and give the buy-in back instead of leaving a ghost table.
             self.tables.pop(interaction.channel_id, None)

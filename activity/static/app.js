@@ -19,7 +19,7 @@ const srv = () => Date.now() + offset;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const easeOut = (p) => 1 - Math.pow(1 - p, 4);
 // fmt: exact for any size (big balances arrive as strings of digits)
-import { fmt, num, minus, BIG_UNITS, huge, shortBig } from './money.js';
+import { fmt, num, minus, plus, sum, over, BIG_UNITS, huge, shortBig, restartNote } from './money.js';
 function short(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
@@ -152,11 +152,11 @@ function autoRepeat() {
   if (!auto.on || !S || !W || S.phase !== 'betting' || auto.round === S.round) return;
   if (Object.keys(ME.bets || {}).length) { auto.round = S.round; return; }   // already bet this round
   const last = ME.last_bets || {};
-  const total = Object.values(last).reduce((a, b) => a + b, 0);
+  const total = sum(Object.values(last));
   if (!total) return;                                    // wait for the 'me' update with last round's bets
   if (S.ends_at - srv() < 800) return;                   // too late in this window
   auto.round = S.round;
-  if (total > ME.balance) { stopAuto(`Auto-repeat stopped: you need ${fmt(total)} credits for your bets.`); return; }
+  if (over(total, ME.balance)) { stopAuto(`Auto-repeat stopped: you need ${fmt(total)} credits for your bets.`); return; }
   auto.sentAt = Date.now();
   sfx.chip();
   send({ type: 'repeat' });
@@ -172,12 +172,7 @@ function onRestart(m) {
   if (m.status === 'ok') {
     toast(`Back in the game! +${fmt(m.amount)} credits`, true);
     sfx.win(false);
-  } else if (m.status === 'in_game') {
-    restartState.note = 'You still have credits in an unfinished game in this server. Finish it first.';
-  } else if (m.status === 'paid') {
-    const at = new Date(m.until - offset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    restartState.note = `Restarts are locked until ${at} because you sent credits with /pay recently.`;
-  }
+  } else restartState.note = restartNote(m, offset);
   render();
 }
 
@@ -289,9 +284,9 @@ function avatarHtml(p, cls = '') {
 
 function render() {
   if (!W || !S) return;
-  $('balance').textContent = num(ME.balance) >= 1e30 ? shortBig(ME.balance) : fmt(ME.balance);
+  $('balance').textContent = num(ME.balance) >= (window.innerWidth < 560 ? 1e12 : 1e30) ? shortBig(ME.balance) : fmt(ME.balance);
   $('balance').title = `${fmt(ME.balance)} credits`;
-  const myTotal = Object.values(ME.bets || {}).reduce((a, b) => a + b, 0);
+  const myTotal = sum(Object.values(ME.bets || {}));
   $('myTotal').textContent = fmt(myTotal);
   const betting = S.phase === 'betting';
   $('clearBtn').disabled = !betting || !myTotal;
@@ -303,7 +298,7 @@ function render() {
 
   // board
   const totals = {};
-  for (const p of S.players) for (const [s, a] of Object.entries(p.bets)) totals[s] = (totals[s] || 0) + a;
+  for (const p of S.players) for (const [s, a] of Object.entries(p.bets)) totals[s] = plus(totals[s] || 0, a);
   const showWin = ['result', 'bonus', 'payout'].includes(S.phase) && S.result;
   for (const el of $('board').children) {
     const spot = el.dataset.spot;

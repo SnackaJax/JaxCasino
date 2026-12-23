@@ -242,34 +242,48 @@ async def edits(db: Database, guild_id: int, limit: int = 50) -> list[dict]:
     return rows
 
 
-async def activity(db: Database, guild_id: int, before: float | None, after: float | None,
+async def activity(db: Database, guild_id: int, before: tuple[float, str] | None, after: float | None,
                    limit: int = 100) -> list[dict]:
     """Everything that moved credits, newest first: finished games (game_log) and other movements such as daily
-    claims, payments, shop purchases and admin changes (money_log). `before` pages back, `after` gets what's new.
+    claims, payments, shop purchases and admin changes (money_log). `before` pages back: the time and id of the last
+    row shown (a whole group can have the same time, after an economy reset for example). `after` gets what's new.
     balance: what the player had right after it (None when it isn't one player's, or there's no record)."""
-    cond, params = "", []
-    if before is not None:
-        cond += " AND ts < ?"
-        params.append(before)
-    if after is not None:
-        cond += " AND ts > ?"
-        params.append(after)
+    def cond(table: str) -> tuple[str, list]:
+        """At the same time, games come before other movements, and higher ids first."""
+        sql, params = "", []
+        if before is not None:
+            ts, last = before
+            sql += " AND (ts < ?"
+            params.append(ts)
+            if last[:1] == table:
+                sql += " OR ts = ? AND id < ?"
+                params += [ts, int(last[1:])]
+            elif last[:1] == "g":         # the last row shown was a game: the other movements of that moment follow
+                sql += " OR ts = ?"
+                params.append(ts)
+            sql += ")"
+        if after is not None:
+            sql += " AND ts > ?"
+            params.append(after)
+        return sql, params
+    (games, game_params), (moves, move_params) = cond("g"), cond("m")
     sql = f"""SELECT * FROM (
-                  SELECT 'g' || id AS id, ts, user_id, 'game' AS type, game AS kind, wagered, payout,
+                  SELECT 'g' || id AS id, 0 AS late, id AS n, ts, user_id, 'game' AS type, game AS kind, wagered, payout,
                          big_sub(payout, wagered) AS delta, NULL AS other_id
-                  FROM game_log WHERE guild_id=? {cond}
+                  FROM game_log WHERE guild_id=? {games}
                   UNION ALL
-                  SELECT 'm' || id, ts, user_id, 'money', kind, NULL, NULL,
+                  SELECT 'm' || id, 1, id, ts, user_id, 'money', kind, NULL, NULL,
                          CASE WHEN kind='pay' THEN big_neg(amount) ELSE amount END, other_id
-                  FROM money_log WHERE guild_id=? {cond}
-              ) ORDER BY ts DESC LIMIT ?"""
+                  FROM money_log WHERE guild_id=? {moves}
+              ) ORDER BY ts DESC, late, n DESC LIMIT ?"""
     # The balance is logged just before the game is, but with rounded times and sometimes a moment later.
     sql = f"""SELECT x.*, (SELECT b.balance FROM balance_log b
                            WHERE b.guild_id=? AND b.user_id=x.user_id AND b.ts <= x.ts + {BALANCE_SLACK}
                            ORDER BY b.ts DESC, b.id DESC LIMIT 1) AS balance
-              FROM ({sql}) x ORDER BY x.ts DESC"""
-    rows = await _all(db, sql, (guild_id, guild_id, *params, guild_id, *params, limit))
+              FROM ({sql}) x ORDER BY x.ts DESC, x.late, x.n DESC"""
+    rows = await _all(db, sql, (guild_id, guild_id, *game_params, guild_id, *move_params, limit))
     for r in rows:
+        del r["late"], r["n"]
         r["user_id"] = str(r["user_id"]) if r["user_id"] is not None else None
         r["other_id"] = str(r["other_id"]) if r["other_id"] is not None else None
     return rows

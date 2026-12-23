@@ -187,9 +187,8 @@ function ActivityCard({ row }: { row: Row }) {
           {row.player}
           {row.to ? <span className="text-muted-foreground"> → {row.to}</span> : null}
         </span>
-        <span className="text-muted-foreground truncate text-[11px]">
-          {row.what} · {dateTime(row.ts)}
-        </span>
+        <span className="text-muted-foreground truncate text-[11px]">{row.what}</span>
+        <span className="text-muted-foreground tabular text-[11px] whitespace-nowrap">{dateTime(row.ts)}</span>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-0.5">
         <span className={cn("tabular text-sm font-medium", row.change > 0 && "text-success", row.change < 0 && "text-error")}>
@@ -261,8 +260,11 @@ function ActivityTable({ guild }: { guild: Guild }) {
     queryKey: ["activity", guild.id],
     queryFn: ({ pageParam }) =>
       api.get<Page>(`/api/activity?guild=${guild.id}&limit=${PAGE}${pageParam ? `&before=${pageParam}` : ""}`),
-    initialPageParam: 0 as number,
-    getNextPageParam: (last) => (last.rows.length < PAGE ? undefined : last.rows[last.rows.length - 1].ts),
+    initialPageParam: "",
+    getNextPageParam: (last) => {
+      const end = last.rows[last.rows.length - 1]
+      return last.rows.length < PAGE ? undefined : `${end.ts},${end.id}`
+    },
     staleTime: Infinity,
   })
 

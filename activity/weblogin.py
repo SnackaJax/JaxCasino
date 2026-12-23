@@ -216,7 +216,9 @@ class WebLogin:
         login = await self.login_of(request)
         if login is not None:
             await self.server.db.web_login_delete(login[0])
-            self.server.sessions.pop(self.game_sessions.pop(login[0], ""), None)
+            session = self.server.sessions.pop(self.game_sessions.pop(login[0], ""), None)
+            if session is not None:      # games still open in another tab
+                await self.server.close_games("You logged out, so your session ended.", session=session)
         resp = web.json_response({"ok": True})
         self.set_cookie(resp, LOGIN_COOKIE, "", 0, "Strict")
         return resp

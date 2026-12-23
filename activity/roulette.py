@@ -29,7 +29,6 @@ changed), "me" (balance and favourites), "chat", "notice", "error" and "fatal".
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -40,7 +39,7 @@ from aiohttp import web
 import config
 from activity.blackjack import (CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, EMOTES, PHRASES, QUICK_CHATS,
                                 Rejected, clean_chat, now_ms)
-from activity.fatal import refuse
+from activity.fatal import parse_json, refuse
 from utils import bignum
 from utils import roulette_engine as E
 from utils.economy import Wager
@@ -78,7 +77,6 @@ class Viewer:
     name: str
     avatar: bool
     sockets: set = field(default_factory=set)
-    chats: list = field(default_factory=list)
 
 
 class Room:
@@ -91,6 +89,7 @@ class Room:
         self.hub = hub
         self.guild_id = guild_id
         self.viewers: dict[int, Viewer] = {}
+        self.chats: dict[int, list[float]] = {}           # when each player last chatted (kept when they reopen the page)
         self.people: dict[int, tuple[str, bool]] = {}     # name and avatar of everyone who looked or bet this session
         self.colour: dict[int, int] = {}
         self.bets: dict[int, dict[str, int]] = {}          # this round: user -> spot -> stake
@@ -500,10 +499,10 @@ class Room:
         elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
             raise Rejected("Invalid chat.")
         now = time.monotonic()
-        v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
-        if len(v.chats) >= CHAT_BURST or (v.chats and now - v.chats[-1] < CHAT_GAP):
+        chats = self.chats[v.user_id] = [x for x in self.chats.get(v.user_id, ()) if now - x < CHAT_WINDOW]
+        if len(chats) >= CHAT_BURST or (chats and now - chats[-1] < CHAT_GAP):
             raise Rejected("Easy there! One at a time.")
-        v.chats.append(now)
+        chats.append(now)
         data = {"type": "chat", "from": str(v.user_id), "name": v.name}
         if text is not None:
             data["text"] = text
@@ -571,7 +570,7 @@ class RouletteHub:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, self.game)
             if problem:
                 await refuse(ws, problem)
@@ -602,7 +601,7 @@ class RouletteHub:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":

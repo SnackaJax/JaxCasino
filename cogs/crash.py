@@ -11,7 +11,7 @@ import config
 from utils.checks import gambling_only
 from utils.economy import Wager, fmt, fmt_mult, result_color, result_line, take_bet, tag
 from utils.rng import rng
-from utils.views import OwnedView, game_message, post_game
+from utils.views import CONNECTION_ERRORS, OwnedView, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 log = logging.getLogger("jaxcasino.crash")
@@ -124,11 +124,19 @@ class CrashView(OwnedView):
 
     @discord.ui.button(label="Cash out", style=discord.ButtonStyle.success, emoji="💰")
     async def cash_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer()
-        if self.finished:
-            return
+        async def confirm() -> None:
+            try:
+                await interaction.response.defer()
+            except CONNECTION_ERRORS:      # too late for Discord, but the press counts
+                pass
+
+        # The multiplier at the moment of the press counts, not when Discord has taken the confirmation.
         m = self.now_mult()
-        await self.finish(m if m < self.crash_at else None)
+        if self.auto and self.auto <= self.crash_at and m >= self.auto:
+            m = self.auto                  # the automatic cash out was first; the loop just hasn't come round yet
+        elif m >= self.crash_at:
+            m = None
+        await asyncio.gather(self.finish(m), confirm())
 
 
 class Crash(commands.Cog):

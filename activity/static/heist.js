@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // fmt: exact for any size (big balances arrive as strings of digits)
-import { fmt, num, minus, BIG_UNITS, huge } from './money.js';
+import { fmt, num, minus, BIG_UNITS, huge, restartNote } from './money.js';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BET_STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000, 500000,
   1e6, 2.5e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9];
@@ -42,7 +42,7 @@ let levels = { red: 1, purple: 1, green: 1, blue: 1 };
 try { bet = Number(localStorage.getItem('heist-bet')) || 100; } catch (e) { /* storage blocked */ }
 try { turbo = localStorage.getItem('heist-turbo') === '1'; } catch (e) { /* storage blocked */ }
 const T = (ms) => ms * (turbo ? 0.5 : 1) * (skipRequested ? 0.25 : 1);
-const credits = (b, x, sc) => Math.floor(b * x * sc + 1e-9);
+const credits = (b, x, sc) => { const v = b * x * sc; return Math.floor(v + Math.max(1e-9, v * 4e-15)); };
 
 // ------------------------------------------------------------------ sign in & connect
 function loading(text) { $('loading').classList.remove('hidden'); $('loadingText').textContent = text; }
@@ -282,11 +282,7 @@ function onRestart(m) {
   restartState.done = m.done || 0;
   restartState.note = '';
   if (m.status === 'ok') { toast(`Back in business! +${fmt(m.amount)} credits`, true); sfx.countEnd(); }
-  else if (m.status === 'in_game') restartState.note = 'You still have credits in an unfinished game in this server. Finish it first.';
-  else if (m.status === 'paid') {
-    const at = new Date(m.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    restartState.note = `Restarts are locked until ${at} because you sent credits with /pay recently.`;
-  }
+  else restartState.note = restartNote(m);
   renderBroke();
 }
 
@@ -768,7 +764,8 @@ function setupInfo() {
     <p>Everybody plays their own vault. Everyone in this server with Raccoon Heist open is in the same crew: the panel shows what the
     others are doing, and big wins (${W.big_win}x and up), Night Shifts and the Boss are announced to everyone.</p>
     <p>Maximum win ${fmt(W.max_win)}x your bet per round. Raccoon Heist returns ${(W.rtp * 100).toFixed(0)}% of what's staked on average,
-    on paid spins and every bonus buy alike.${Object.keys(W.buys).length && W.buy_max_bet ? ` Bonus buys go up to a bet of ${betText(W.buy_max_bet)}.` : ''} Space bar spins; tap the vault to speed a round up. Turbo speeds up the animations;
+    on paid spins and every bonus buy alike. Wins are rounded down to whole credits, so bets under about 100 pay back a
+    little less.${Object.keys(W.buys).length && W.buy_max_bet ? ` Bonus buys go up to a bet of ${betText(W.buy_max_bet)}.` : ''} Space bar spins; tap the vault to speed a round up. Turbo speeds up the animations;
     Auto keeps spinning until you stop it.</p>`;
 }
 $('infoBtn').addEventListener('click', () => { sfx.click(); $('infoModal').classList.remove('hidden'); });

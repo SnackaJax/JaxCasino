@@ -30,6 +30,22 @@ export function plus(a, b) {
   try { return norm(big(a) + big(b)); } catch { return num(a) + num(b); }
 }
 
+/** all of these together, exact at any size */
+export const sum = (list) => list.reduce(plus, 0);
+
+/** a * n for a whole n, exact at any size */
+export function times(a, n) {
+  const v = num(a) * n;
+  if (!isBig(a) && Math.abs(v) <= SAFE) return v;
+  try { return norm(big(a) * BigInt(n)); } catch { return v; }
+}
+
+/** whether a is more than b, exact at any size (two strings of digits can't be compared with > or <) */
+export function over(a, b) {
+  if (!isBig(a) && !isBig(b)) return a > b;
+  try { return big(a) > big(b); } catch { return num(a) > num(b); }
+}
+
 // Short forms past a trillion: quadrillion (Qa), quintillion (Qi), sextillion (Sx), septillion (Sp), octillion (Oc),
 // nonillion (No), decillion (Dc). Each page puts these in front of its own k/M/B/T list.
 export const BIG_UNITS = [[1e33, 'Dc'], [1e30, 'No'], [1e27, 'Oc'], [1e24, 'Sp'], [1e21, 'Sx'], [1e18, 'Qi'], [1e15, 'Qa']];
@@ -54,4 +70,15 @@ export function huge(n) {
   let d;
   try { d = big(n).toString(); } catch { return '∞'; }
   return `${+`${d[0]}.${d.slice(1, 3)}`}e${d.length - 1}`;
+}
+
+/** Why a broke player can't restart yet, from the server's "restart" answer (offset: how far this clock runs behind). */
+export function restartNote(m, offset = 0) {
+  const at = new Date(m.until - offset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return {
+    in_game: 'You still have credits in an unfinished game in this server. Finish it first.',
+    elsewhere: 'You still have credits outside your balance. Get those back first.',
+    paid: `Restarts are locked until ${at} because you sent credits with /pay recently.`,
+    lost_to_player: `Restarts are locked until ${at} because you lost credits to another player since your last one.`,
+  }[m.status] || '';
 }

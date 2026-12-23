@@ -79,16 +79,12 @@ def draw_chart(img: Image.Image, d: ImageDraw.ImageDraw, x0, y0, x1, y1, points,
         def Y(v):
             return base - (base - top) * axis.frac(v)
     else:
-        step = nice_step(max(hi - lo, 1) / 4)
-        vmin = math.floor(lo / step) * step
-        vmax = max(math.ceil(hi / step) * step, vmin + step)
-        if vmin < 0 <= lo:
-            vmin = 0
-        ticks = []
-        tick = vmin
-        while tick <= vmax + 1e-9:
-            ticks.append(tick)
-            tick += step
+        # Whole numbers all the way: with floats, adding a small step to an enormous balance changes nothing.
+        lo, hi = math.floor(lo), math.ceil(hi)
+        step = max(1, int(nice_step(-((lo - hi) // 4))))
+        vmin = lo // step * step
+        vmax = max(-(-hi // step) * step, vmin + step)
+        ticks = [vmin + i * step for i in range(min((vmax - vmin) // step, 12) + 1)]
 
         def Y(v):
             return base - (base - top) * (v - vmin) / (vmax - vmin)

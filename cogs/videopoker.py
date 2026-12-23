@@ -37,6 +37,13 @@ def classify(cards: list[Card]) -> str | None:
     return None
 
 
+def paying_cards(cards: list[Card]) -> list[bool]:
+    """Which cards make up a paying hand: the pairs, three or four of a kind, or all five (a straight or a flush)."""
+    ranks = [c.rank for c in cards]
+    held = [ranks.count(r) > 1 for r in ranks]
+    return held if any(held) else [True] * 5
+
+
 class HoldButton(discord.ui.Button):
     def __init__(self, index: int):
         super().__init__(style=discord.ButtonStyle.secondary, label="?", row=0)
@@ -120,6 +127,8 @@ class VideoPokerView(OwnedView):
         async with self.lock:
             if self.finished:
                 return
+            if not any(self.held) and classify(self.hand):
+                self.held = paying_cards(self.hand)      # don't throw a winning hand away
             await self.finish()
             self.status = "⏰ Timed out — drew automatically.\n" + self.status
             if self.message:

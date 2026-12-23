@@ -35,6 +35,8 @@ MAX_TEXT = 240               # characters in one line
 CACHE_LINES = 400            # lines kept ready (the fixed ones, like "No more bets, thank you", are asked for a lot)
 RATE_WINDOW = 60             # seconds
 RATE_LINES = 60              # lines one player may ask for in that window (the pages ask one sentence at a time)
+RATE_CHARS = 1_200           # characters of new lines (not said before) in that window: making them takes time
+MAX_WAITING = 6              # new lines of one player that may be waiting at once; there's one voice for all tables
 KOKORO_STYLES = "voices-v1.0.bin"
 FP16, FP32 = "kokoro-v1.0.fp16.onnx", "kokoro-v1.0.onnx"   # sounds nearly the same, 250 MB of memory instead of 400
 IDLE_UNLOAD = 15 * 60        # seconds without a new line before the model is let go
@@ -131,7 +133,8 @@ class DealerVoice:
         self.thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dealer-voice")
         self.cache: OrderedDict[str, bytes] = OrderedDict()
         self.making: dict[str, asyncio.Task] = {}   # lines being made now: everyone asking for one waits for the same
-        self.asked: dict[int, list[float]] = {}
+        self.asked: dict[int, list[tuple[float, int]]] = {}   # player -> (when, characters of a new line) per request
+        self.waiting: dict[int, int] = {}                     # player -> their new lines being made or waiting
         self.loading: asyncio.Task | None = None
         self.warming: asyncio.Task | None = None
         self.idle: asyncio.Task | None = None
@@ -228,20 +231,24 @@ class DealerVoice:
             gc.collect()
             _trim()
 
-    def allowed(self, user_id: int) -> bool:
+    def allowed(self, user_id: int, text: str = "") -> bool:
+        """Whether this player may ask for this line now. A line that's ready, or being made for someone else, costs
+        nothing extra; a new one counts by its length."""
         now = time.monotonic()
-        times = [t for t in self.asked.get(user_id, []) if now - t < RATE_WINDOW]
-        if len(times) >= RATE_LINES:
-            self.asked[user_id] = times
+        text = _clean(text)
+        work = 0 if text in self.cache or text in self.making else len(text)
+        asked = [a for a in self.asked.get(user_id, []) if now - a[0] < RATE_WINDOW]
+        self.asked[user_id] = asked
+        if len(asked) >= RATE_LINES or work and (sum(a[1] for a in asked) + work > RATE_CHARS
+                                                 or self.waiting.get(user_id, 0) >= MAX_WAITING):
             return False
-        times.append(now)
-        self.asked[user_id] = times
+        asked.append((now, work))
         if len(self.asked) > 1000:
-            self.asked = {u: ts for u, ts in self.asked.items() if ts and now - ts[-1] < RATE_WINDOW}
+            self.asked = {u: a for u, a in self.asked.items() if a and now - a[-1][0] < RATE_WINDOW}
         return True
 
-    async def say(self, text: str) -> bytes | None:
-        """The line as a WAV file, or None when the server can't speak."""
+    async def say(self, text: str, user_id: int = 0) -> bytes | None:
+        """The line as a WAV file, or None when the server can't speak. user_id: who asked for it (see allowed)."""
         if not self.available:
             return None
         text = _clean(text)
@@ -257,7 +264,8 @@ class DealerVoice:
         task = self.making.get(text)
         if task is None:
             task = self.making[text] = asyncio.create_task(self._in_thread(self._wav, text))
-            task.add_done_callback(lambda t: self._made(text, t))
+            self.waiting[user_id] = self.waiting.get(user_id, 0) + 1
+            task.add_done_callback(lambda t: self._made(text, t, user_id))
         try:
             return await asyncio.shield(task)   # a page that goes away doesn't stop the line for the others
         except asyncio.CancelledError:
@@ -266,8 +274,11 @@ class DealerVoice:
             log.exception("Dealer voice: couldn't say %r", text)
             return None
 
-    def _made(self, text: str, task: asyncio.Task) -> None:
+    def _made(self, text: str, task: asyncio.Task, user_id: int = 0) -> None:
         self.making.pop(text, None)
+        self.waiting[user_id] -= 1
+        if self.waiting[user_id] <= 0:
+            del self.waiting[user_id]
         if task.cancelled() or task.exception() is not None:
             return
         self.cache[text] = task.result()

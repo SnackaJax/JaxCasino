@@ -24,7 +24,8 @@ async def read_amount(interaction: discord.Interaction, raw: str, minimum: int =
     it isn't one."""
     n = parse_short(raw)
     if n is None or n < minimum:
-        await send_error(interaction, f"`{raw}` isn't an amount of credits"
+        shown = raw if len(raw) <= 50 else raw[:50] + "…"
+        await send_error(interaction, f"`{shown}` isn't an amount of credits"
                                       f"{' of 1 or more' if minimum else ''}. Use a whole number like `5000`, "
                                       f"or a shortcut: `2.5m`, `1.2b`, `3.4t`.")
         return None
@@ -35,6 +36,13 @@ log = logging.getLogger("jaxcasino.admin")
 
 def admin_embed(text: str, color=discord.Color.blurple()) -> discord.Embed:
     return discord.Embed(description=text, color=color)
+
+
+def mentions(kind: str, ids, limit: int = 30) -> str:
+    """A list of <#channel>, <@user> or <@&role> mentions that fits in one embed field."""
+    ids = sorted(ids)
+    more = f" and {len(ids) - limit} more" if len(ids) > limit else ""
+    return ", ".join(f"<{kind}{i}>" for i in ids[:limit]) + more
 
 
 class Admin(commands.Cog):
@@ -145,14 +153,14 @@ class Admin(commands.Cog):
     # ------------------------------------------------------------- config
     async def _toggle(self, interaction: discord.Interaction, key: str, value: int, add: bool,
                       label: str) -> None:
-        current = set(await self.bot.db.get_setting(interaction.guild_id, key, []))
-        if add:
-            current.add(value)
-        else:
-            current.discard(value)
-        await self.bot.db.set_setting(interaction.guild_id, key, sorted(current))
-        await interaction.response.send_message(
-            embed=admin_embed(f"✅ {label} {'added' if add else 'removed'}."), ephemeral=True)
+        await self.bot.db.update_setting(
+            interaction.guild_id, key, lambda now: sorted({*now, value} if add else {*now} - {value}), [])
+        text = f"✅ {label} {'added' if add else 'removed'}."
+        fixed = {"gambling_channels": config.GAMBLING_CHANNEL_IDS, "admin_roles": config.ADMIN_ROLE_IDS,
+                 "admin_users": config.ADMIN_USER_IDS}[key]
+        if not add and value in fixed:
+            text = f"⚠️ {label} is set in the bot's .env file, so it stays active until it's removed there."
+        await interaction.response.send_message(embed=admin_embed(text), ephemeral=True)
 
     @cfg.command(name="channel-add", description="Allow games in a channel.")
     @admin_only()
@@ -181,7 +189,7 @@ class Admin(commands.Cog):
 
     @cfg.command(name="adminuser-remove", description="Remove a user's access to admin commands.")
     @admin_only()
-    async def user_remove(self, interaction: discord.Interaction, user: discord.Member):
+    async def user_remove(self, interaction: discord.Interaction, user: discord.User):   # may have left the server
         await self._toggle(interaction, "admin_users", user.id, False, f"Admin user {user.mention}")
 
     @cfg.command(name="shop-price", description="Set the minimum price of a shop item (0 takes it off sale).")
@@ -191,9 +199,7 @@ class Admin(commands.Cog):
     @admin_only()
     async def shop_price(self, interaction: discord.Interaction, item: app_commands.Choice[str],
                          price: app_commands.Range[int, 0, MAX_AMOUNT]):
-        prices = await self.bot.db.get_setting(interaction.guild_id, "shop_prices", {})
-        prices[item.value] = price
-        await self.bot.db.set_setting(interaction.guild_id, "shop_prices", prices)
+        await self.bot.db.update_setting(interaction.guild_id, "shop_prices", lambda now: {**now, item.value: price}, {})
         await self._shop_rule_sent(interaction, item)
 
     @cfg.command(name="shop-share", description="Set how much of the buyer's wealth a shop item costs.")
@@ -203,9 +209,8 @@ class Admin(commands.Cog):
     @admin_only()
     async def shop_share(self, interaction: discord.Interaction, item: app_commands.Choice[str],
                          percent: app_commands.Range[float, 0, 100]):
-        shares = await self.bot.db.get_setting(interaction.guild_id, "shop_shares", {})
-        shares[item.value] = round(percent, 2)
-        await self.bot.db.set_setting(interaction.guild_id, "shop_shares", shares)
+        await self.bot.db.update_setting(interaction.guild_id, "shop_shares",
+                                         lambda now: {**now, item.value: round(percent, 2)}, {})
         await self._shop_rule_sent(interaction, item)
 
     async def _shop_rule_sent(self, interaction: discord.Interaction, item: app_commands.Choice[str]) -> None:
@@ -219,10 +224,8 @@ class Admin(commands.Cog):
     @app_commands.choices(game=[app_commands.Choice(name=game_name(g), value=g) for g in ODDS_GAMES])
     @admin_only()
     async def odds_reset(self, interaction: discord.Interaction, game: app_commands.Choice[str]):
-        resets = await self.bot.db.get_setting(interaction.guild_id, "odds_reset", {})
         now = time.time()
-        resets[game.value] = now
-        await self.bot.db.set_setting(interaction.guild_id, "odds_reset", resets)
+        await self.bot.db.update_setting(interaction.guild_id, "odds_reset", lambda was: {**was, game.value: now}, {})
         await interaction.response.send_message(embed=admin_embed(
             f"✅ **{game.name}**: odds marked as changed <t:{int(now)}:R>. In `/serverstats`, \"Best game for the "
             f"house/players\" now counts only its plays from here on (it needs {MIN_PLAYS_FOR_ODDS} plays to be "
@@ -235,7 +238,11 @@ class Admin(commands.Cog):
         await self.bot.db.set_setting(interaction.guild_id, WEB_SETTING, enabled)
         url = config.WEB_LOGIN_URL
         if not enabled:
-            text = "✅ Website play is **off**. Members can only play inside Discord (new website connections are refused)."
+            text = "✅ Website play is **off**. Members can only play inside Discord."
+            server = getattr(self.bot.get_cog("SpinFrenzy"), "server", None)
+            if server is not None:
+                await server.close_games("Website play was just switched off in this server. Play inside Discord with /casino.",
+                                         interaction.guild_id, web_only=True)
         elif url:
             text = (f"✅ Website play is **on**. Members can log in with Discord at <{url}> and play with their "
                     f"credits from this server. Only members of this server get in.")
@@ -255,10 +262,10 @@ class Admin(commands.Cog):
         users = config.ADMIN_USER_IDS | set(await db.get_setting(gid, "admin_users", []))
         embed = discord.Embed(title="⚙️ Configuration", color=discord.Color.blurple())
         embed.add_field(name="Gambling channels",
-                        value=", ".join(f"<#{c}>" for c in channels) or "None — games are disabled", inline=False)
-        embed.add_field(name="Admin roles", value=", ".join(f"<@&{r}>" for r in roles) or "None", inline=False)
+                        value=mentions("#", channels) or "None — games are disabled", inline=False)
+        embed.add_field(name="Admin roles", value=mentions("@&", roles) or "None", inline=False)
         embed.add_field(name="Admin users",
-                        value=", ".join(f"<@{u}>" for u in users) or "None (server owner is always admin)",
+                        value=mentions("@", users) or "None (server owner is always admin)",
                         inline=False)
         embed.add_field(name="Economy", value=(
             f"Starting balance: {fmt(config.STARTING_BALANCE)}\n"

@@ -59,6 +59,12 @@ class SpinFrenzy(commands.Cog):
         if self.server:
             await self.server.stop()
 
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member) -> None:
+        """Left, kicked or banned: games they still have open in this server stop (new ones are refused anyway)."""
+        if self.server:
+            await self.server.player_left(member.guild.id, member.id)
+
     async def resolve_member(self, guild_id: int, user_id: int) -> dict | None:
         guild = self.bot.get_guild(guild_id)
         if guild is None:

@@ -64,7 +64,7 @@ class Race:
         embed.description += f"\n\nBetting closes <t:{int(self.closes_at)}:R>. Click a horse to bet!"
         if self.bets:
             lines = [f"{u.mention} — {credits_text(w.stake)} on {HORSES[h][0]}" for u, h, w in self.bets[-15:]]
-            embed.add_field(name=f"Bets ({len(self.bets)})", value="\n".join(lines), inline=False)
+            embed.add_field(name=f"Bets ({len(self.bets)})", value=fit(lines), inline=False)
         embed.set_footer(text=f"Started by {self.host.display_name}")
         return embed
 
@@ -134,9 +134,21 @@ class Race:
         embed = self.track_embed(final, f"🏆 {HORSES[winner][1]} wins!")
         embed.add_field(name="Finish", value="\n".join(
             f"{['🥇', '🥈', '🥉', '4.', '5.'][p]} {self.horse_label(h)}" for p, h in enumerate(order)), inline=False)
-        embed.add_field(name="Winners", value="\n".join(results[:20]) or "Nobody backed the winner. 😢",
+        embed.add_field(name="Winners", value=fit(results) or "Nobody backed the winner. 😢",
                         inline=False)
         await self.message.edit(embed=embed, view=None)
+
+
+def fit(lines: list[str], limit: int = 1000) -> str:
+    """As many lines as one embed field holds (1,024 characters), and how many there are more."""
+    shown, size = [], 0
+    for line in lines:
+        size += len(line) + 1
+        if size > limit:
+            shown.append(f"…and {len(lines) - len(shown)} more")
+            break
+        shown.append(line)
+    return "\n".join(shown)
 
 
 class BetModal(BaseModal):
@@ -200,8 +212,17 @@ class HorseRacing(commands.Cog):
             return
         race = Race(self, interaction.channel, interaction.user, betting_time)
         self.races[interaction.channel_id] = race
-        await post_game(interaction, **tag(interaction.user), embed=race.betting_embed(), view=race.view)
-        race.message = await game_message(interaction)
+        try:
+            await post_game(interaction, **tag(interaction.user), embed=race.betting_embed(), view=race.view)
+            race.message = await game_message(interaction)
+        except BaseException:
+            self.races.pop(interaction.channel_id, None)      # it never appeared: the channel is free again
+            race.open = False
+            race.view.stop()
+            for _, _, wager in race.bets:
+                if not wager.settled:
+                    await wager.refund()
+            raise
         race.task = asyncio.create_task(race.run())
 
 

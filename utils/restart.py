@@ -59,6 +59,12 @@ def blocked_embed(status: str, balance: int, until: float) -> discord.Embed:
     elif status == "in_game":
         text = ("You still have credits in a game that hasn't finished. Finish it first; if you end up broke, "
                 "you'll get a restart button.")
+    elif status == "elsewhere":
+        text = ("You still have credits outside your balance. Get those back first; if you end up broke, you'll get a "
+                "restart button.")
+    elif status == "lost_to_player":
+        text = (f"You lost credits to another player (a duel or poker) since your last restart, so the next one is "
+                f"locked until <t:{int(until)}:R>. You can still use `/claim` for your daily credits.")
     else:  # paid
         text = (f"You sent credits to someone with `/pay` recently, so restarts are locked until "
                 f"<t:{int(until)}:R>. You can still use `/claim` for your daily credits.")

@@ -367,6 +367,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   .bet-val { min-width: 64px; font-size: 16px; }
   .left-box { flex-direction: column-reverse; gap: 4px; align-items: stretch; }
   .buy-btn { padding: 4px 8px; font-size: 11px; }
+  .buy-btn, .toggle { min-height: 38px; }     /* big enough for a thumb */
 }
 
 /* the bet picker (tap the bet) and the bonus-buy bet limit */

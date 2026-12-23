@@ -1,6 +1,6 @@
 """Higher or Lower: guess whether the next card is higher/lower (or the same). Cash out any time."""
 import asyncio
-import math
+from fractions import Fraction
 
 import discord
 from discord import app_commands
@@ -14,13 +14,14 @@ from utils.views import OwnedView, answer_edit, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 
-def chances(card: Card) -> tuple[float, float]:
+def chances(card: Card) -> tuple[Fraction, Fraction]:
     """(P(next >= card), P(next <= card)) with an infinite deck of 13 equally likely ranks."""
-    return (15 - card.rank) / 13, (card.rank - 1) / 13
+    return Fraction(15 - card.rank, 13), Fraction(card.rank - 1, 13)
 
 
-def step_mult(p: float) -> float:
-    return (1 - config.HOUSE_EDGE) / p
+def step_mult(p: Fraction, first: bool) -> Fraction:
+    """What a right guess multiplies the bet by. The house edge is taken once per game, on the first guess."""
+    return (1 - Fraction(repr(config.HOUSE_EDGE)) if first else 1) / p
 
 
 class HigherLowerView(OwnedView):
@@ -30,7 +31,7 @@ class HigherLowerView(OwnedView):
         self.user = user
         self.card = random_card()
         self.history: list[str] = []
-        self.mult = 1.0
+        self.mult = Fraction(1)      # exact, so a long chain never loses a credit to rounding
         self.correct = 0
         self.finished = False
         self.status = ""
@@ -42,9 +43,9 @@ class HigherLowerView(OwnedView):
             self.disable_all()
             return
         p_hi, p_lo = chances(self.card)
-        self.higher_btn.label = f"Higher or same ({fmt_mult(step_mult(p_hi))})"
+        self.higher_btn.label = f"Higher or same ({fmt_mult(float(step_mult(p_hi, not self.correct)))})"
         self.higher_btn.disabled = p_hi >= 1
-        self.lower_btn.label = f"Lower or same ({fmt_mult(step_mult(p_lo))})"
+        self.lower_btn.label = f"Lower or same ({fmt_mult(float(step_mult(p_lo, not self.correct)))})"
         self.lower_btn.disabled = p_lo >= 1
         self.cashout_btn.label = f"Cash out {credits_text(mul_floor(self.wager.stake, self.mult))}"
         self.cashout_btn.disabled = self.correct == 0
@@ -55,7 +56,7 @@ class HigherLowerView(OwnedView):
         if self.history:
             embed.description += f"\nPrevious: {' → '.join(self.history[-10:])}"
         embed.add_field(name="Bet", value=fmt(self.wager.stake))
-        embed.add_field(name="Multiplier", value=fmt_mult(self.mult))
+        embed.add_field(name="Multiplier", value=fmt_mult(float(self.mult)))
         embed.add_field(name="Cash out value", value=fmt(mul_floor(self.wager.stake, self.mult)))
         if self.status:
             embed.add_field(name="Result", value=self.status, inline=False)
@@ -83,7 +84,7 @@ class HigherLowerView(OwnedView):
             self.history.append(f"`{self.card}`")
             self.card = nxt
             if won:
-                self.mult *= step_mult(p)
+                self.mult *= step_mult(p, not self.correct)
                 self.correct += 1
                 self.status = f"✅ Correct! The card was `{nxt}`."
                 self.refresh_buttons()
@@ -115,7 +116,7 @@ class HigherLowerView(OwnedView):
         async with self.lock:
             if self.finished or self.correct == 0:
                 return await interaction.response.defer()
-            await self.end(mul_floor(self.wager.stake, self.mult), f"💰 Cashed out at {fmt_mult(self.mult)}!")
+            await self.end(mul_floor(self.wager.stake, self.mult), f"💰 Cashed out at {fmt_mult(float(self.mult))}!")
             await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def on_timeout(self) -> None:

@@ -71,10 +71,10 @@ class Crux(commands.Cog):
             msg = "Cancelled: no crux." if view.value is False else "Timed out: no crux."
             await interaction.edit_original_response(embed=discord.Embed(description=msg), view=None)
             return
-        until = time.time() + seconds
-        await self.bot.db.set_crux(gid, uid, until)
+        # never shorter than what runs by now: they may have confirmed a longer one in the meantime
+        until = await self.bot.db.set_crux(gid, uid, time.time() + seconds)
         log.info("Crux: user %s in guild %s until %s (%s)", uid, gid, time.strftime("%Y-%m-%d %H:%M",
-                 time.localtime(until)), describe(seconds))
+                 time.localtime(until)), describe(until - time.time()))
         await kick_from_activity(self.bot, gid, uid, until)
         embed = crux_embed(until)
         embed.title = "🧊 Crux started"

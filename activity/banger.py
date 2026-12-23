@@ -25,7 +25,6 @@ choices after IDLE_FINISH seconds, and every unfinished round is finished and pa
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -37,7 +36,7 @@ import config
 from utils import banger_engine as E
 from utils.economy import Wager
 from utils.rng import rng
-from activity.fatal import refuse
+from activity.fatal import parse_json, refuse
 from utils import bignum
 
 log = logging.getLogger("jaxcasino.activity.banger")
@@ -407,7 +406,7 @@ class BangerHub:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             table, player, problem = await self.join(hello, ws)
             if problem:
                 await refuse(ws, problem)
@@ -423,7 +422,7 @@ class BangerHub:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":

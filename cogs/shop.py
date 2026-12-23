@@ -10,6 +10,7 @@ import asyncio
 import datetime as dt
 import logging
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 
 import discord
@@ -22,6 +23,7 @@ from utils.rng import rng
 from utils.shop import (ITEMS, PRICE_LABELS, TIMEOUT_DURATIONS, VOICE_DURATIONS, duration_label, get_prices,
                         item_price_text)
 from utils.bignum import credits_text
+from utils.views import CONNECTION_ERRORS
 
 log = logging.getLogger("jaxcasino.shop")
 
@@ -67,6 +69,8 @@ class Shop(commands.Cog):
         # (guild, member, "unmute"/"undeafen") -> the job that lifts that mute or deafen
         self.voice_jobs: dict[tuple[int, int, str], dict] = {}
         self.kick_buyers: dict[int, discord.Interaction] = {}  # random kick job -> purchase, to report back
+        self.target_locks: defaultdict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.last_timeouts: dict[tuple[int, int], tuple[dt.datetime, float]] = {}   # target -> (until, when bought)
         self._restore_task: asyncio.Task | None = None
 
     async def cog_load(self) -> None:
@@ -102,9 +106,9 @@ class Shop(commands.Cog):
             self.voice_jobs[(job["guild_id"], job["target_id"], job["kind"])] = job
         self.tasks[job["id"]] = asyncio.create_task(self._run(job))
 
-    async def _run(self, job: dict) -> None:
+    async def _run(self, job: dict, wait: float = 0.0) -> None:
         try:
-            await asyncio.sleep(max(0.0, job["due"] - time.time()))
+            await asyncio.sleep(max(wait, job["due"] - time.time()))
             if job["kind"] in EFFECT_BY_JOB:
                 await self._voice_expired(job)
             elif job["kind"] == "randomkick":
@@ -128,14 +132,29 @@ class Shop(commands.Cog):
 
     async def _lift(self, member: discord.Member, job: dict) -> None:
         effect = EFFECT_BY_JOB[job["kind"]]
-        self.voice_jobs.pop((member.guild.id, member.id, job["kind"]), None)
-        await self.bot.db.delete_shop_job(job["id"])
+        key = (member.guild.id, member.id, job["kind"])
+        if self.voice_jobs.pop(key, None) is None:
+            return      # being lifted already
         if member.voice and getattr(member.voice, effect.flag):
             try:
                 await member.edit(**{effect.edit_kw: False}, reason=f"Shop {effect.name} expired")
                 log.info("Shop %s on %s (%s) expired", effect.name, member, member.id)
-            except discord.HTTPException as e:
-                log.warning("Could not lift the shop %s on %s (%s): %s", effect.name, member, member.id, e)
+            except discord.NotFound:
+                pass    # they're gone
+            except CONNECTION_ERRORS as e:
+                # Kept, so nobody stays muted: tried again in a minute (later and later), after a bot restart, and
+                # when they come back into voice.
+                job = {**job, "tries": job.get("tries", 0) + 1}
+                wait = min(3600, 60 * 2 ** (job["tries"] - 1))
+                log.warning("Could not lift the shop %s on %s (%s), trying again in %d s: %s", effect.name, member,
+                            member.id, wait, e)
+                self.voice_jobs[key] = job
+                old = self.tasks.get(job["id"])
+                if old and old is not asyncio.current_task():
+                    old.cancel()
+                self.tasks[job["id"]] = asyncio.create_task(self._run(job, wait))
+                return
+        await self.bot.db.delete_shop_job(job["id"])
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState,
@@ -166,7 +185,7 @@ class Shop(commands.Cog):
                 await member.move_to(None, reason="Random kick")
                 victim = member
                 break
-            except discord.HTTPException as e:
+            except CONNECTION_ERRORS as e:
                 log.warning("Random kick #%s could not disconnect %s: %s", job["id"], member, e)
         if victim is None:
             await db.add_balance(job["guild_id"], job["buyer_id"], job["cost"], kind="shop")
@@ -182,7 +201,7 @@ class Shop(commands.Cog):
         if purchase:
             try:
                 await purchase.followup.send(text, ephemeral=True)
-            except discord.HTTPException:
+            except CONNECTION_ERRORS:
                 pass
 
     # ------------------------------------------------------------ helpers
@@ -284,7 +303,7 @@ class Shop(commands.Cog):
             return
         try:
             await user.move_to(None, reason=f"Shop: disconnected by {interaction.user}")
-        except discord.HTTPException as e:
+        except CONNECTION_ERRORS as e:
             await self._refund(interaction, cost, e, "disconnect")
             return
         await self._announce(interaction, f"🔌 {interaction.user.mention} disconnected {user.mention} "
@@ -293,6 +312,11 @@ class Shop(commands.Cog):
     async def _buy_voice(self, interaction: discord.Interaction, user: discord.Member, minutes: int,
                          effect: VoiceEffect) -> None:
         """Server-mutes or server-deafens someone for `minutes`, or adds the time to one that's running."""
+        async with self.target_locks[(interaction.guild_id, user.id)]:     # two at once must add up
+            await self._buy_voice_now(interaction, user, minutes, effect)
+
+    async def _buy_voice_now(self, interaction: discord.Interaction, user: discord.Member, minutes: int,
+                             effect: VoiceEffect) -> None:
         guild = interaction.guild
         problem = (self._target_problem(guild, user, hierarchy=False)
                    or self._voice_problem(guild, user, effect.perm, effect.perm_name))
@@ -313,7 +337,7 @@ class Shop(commands.Cog):
             if not active:
                 await user.edit(**{effect.edit_kw: True},
                                 reason=f"Shop: {effect.done} by {interaction.user} for {duration_label(minutes)}")
-        except discord.HTTPException as e:
+        except CONNECTION_ERRORS as e:
             await self._refund(interaction, cost, e, effect.name)
             return
         db, now = self.bot.db, time.time()
@@ -352,7 +376,10 @@ class Shop(commands.Cog):
     @app_commands.choices(duration=TIMEOUT_CHOICES)
     async def buy_timeout(self, interaction: discord.Interaction, user: discord.Member,
                           duration: app_commands.Choice[int]):
-        minutes = duration.value
+        async with self.target_locks[(interaction.guild_id, user.id)]:     # two at once must add up
+            await self._buy_timeout_now(interaction, user, duration.value)
+
+    async def _buy_timeout_now(self, interaction: discord.Interaction, user: discord.Member, minutes: int) -> None:
         guild = interaction.guild
         problem = self._target_problem(guild, user, hierarchy=True)
         if not problem and user.guild_permissions.administrator:
@@ -363,8 +390,12 @@ class Shop(commands.Cog):
             await send_error(interaction, problem)
             return
         now = discord.utils.utcnow()
-        extending = user.is_timed_out()
-        start = user.timed_out_until if extending else now
+        start = max(user.timed_out_until or now, now)
+        # Discord tells the bot about a timeout it just gave a moment later: until then, go by the last purchase.
+        last_until, bought_at = self.last_timeouts.get((guild.id, user.id), (now, 0.0))
+        if time.monotonic() - bought_at < 10:
+            start = max(start, last_until)
+        extending = start > now
         until = start + dt.timedelta(minutes=minutes)
         if until - now > MAX_TIMEOUT:
             await send_error(interaction, "Discord timeouts can't last longer than 28 days in total.")
@@ -374,9 +405,10 @@ class Shop(commands.Cog):
             return
         try:
             await user.timeout(until, reason=f"Shop: timed out by {interaction.user} for {duration_label(minutes)}")
-        except discord.HTTPException as e:
+        except CONNECTION_ERRORS as e:
             await self._refund(interaction, cost, e, "timeout")
             return
+        self.last_timeouts[(guild.id, user.id)] = (until, time.monotonic())
         verb = (f"added {duration_label(minutes)} to {user.mention}'s timeout" if extending
                 else f"timed out {user.mention}")
         ts = int(until.timestamp())
@@ -402,7 +434,7 @@ class Shop(commands.Cog):
             return
         try:
             await user.edit(nick=name, reason=f"Shop: renamed by {interaction.user}")
-        except discord.HTTPException as e:
+        except CONNECTION_ERRORS as e:
             await self._refund(interaction, cost, e, "nickname change")
             return
         await self._announce(interaction, f"🏷️ {interaction.user.mention} renamed **{old}** to "
@@ -414,7 +446,7 @@ class Shop(commands.Cog):
         if cost is None:
             return
         db, gid, uid = self.bot.db, interaction.guild_id, interaction.user.id
-        due = time.time() + rng.uniform(0, config.RANDOM_KICK_MAX_DELAY)
+        due = time.time() + 1 + rng.uniform(0, config.RANDOM_KICK_MAX_DELAY)
         job_id = await db.add_shop_job(gid, "randomkick", due, None, uid, cost)
         log.info("Random kick #%s bought by %s for %s, fires in %.0fs", job_id, interaction.user, f"{cost:,}",
                  due - time.time())
@@ -424,10 +456,13 @@ class Shop(commands.Cog):
             "Only you can see this message, and I'll tell you here who got hit.\n\n"
             f"Paid {fmt(cost)} · balance {fmt(bal)}"))
         # Reply before scheduling, so a near-zero delay can't try to report back before this message exists.
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-        self.kick_buyers[job_id] = interaction
-        self._schedule({"id": job_id, "guild_id": gid, "kind": "randomkick", "due": due, "target_id": None,
-                        "buyer_id": uid, "cost": cost})
+        # It's paid for, so it also happens when Discord doesn't take the reply.
+        try:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+        finally:
+            self.kick_buyers[job_id] = interaction
+            self._schedule({"id": job_id, "guild_id": gid, "kind": "randomkick", "due": due, "target_id": None,
+                            "buyer_id": uid, "cost": cost})
 
 
 async def setup(bot):

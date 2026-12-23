@@ -1,6 +1,6 @@
 """The side bet promotion: a multiplier per server on side bet wins, set on the admin panel's Game settings page.
 
-It covers blackjack's Perfect Pairs and 21+3 in the Activity (activity/blackjack.py, and the autoplay API); other
+It covers blackjack's Perfect Pairs and 21+3 in the Activity (activity/blackjack.py); other
 games can use it for their own side bets with a setting of their own. A win is paid out as usual (stake and winnings) and
 that whole amount is then multiplied, rounded down to a whole credit: at 1.5×, 100 on a mixed pair (6:1) returns
 1,050 instead of 700. The payback grows by the same factor (Perfect Pairs 94% -> 141% at 1.5×), so anything past

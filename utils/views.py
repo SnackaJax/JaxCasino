@@ -7,11 +7,15 @@ button silently doing nothing.
 import functools
 import logging
 
+import aiohttp
 import discord
 
-from utils.economy import UNPOSTED, refund_unposted
+from utils.economy import UNPOSTED, refund_unposted, tag
 
 log = logging.getLogger("jaxcasino.ui")
+
+# What a call to Discord fails with: a refusal, a broken connection or a timeout (TimeoutError is an OSError).
+CONNECTION_ERRORS = (discord.HTTPException, aiohttp.ClientError, OSError)
 
 
 def describe(interaction: discord.Interaction) -> str:
@@ -78,6 +82,26 @@ async def edit_game(interaction: discord.Interaction, **kwargs) -> None:
         await late.edit(**kwargs)
     else:
         await interaction.edit_original_response(**kwargs)
+
+
+async def try_edit(interaction: discord.Interaction, **kwargs) -> bool:
+    """edit_game for a frame that may be missed: False when Discord doesn't take it (or the message is gone)."""
+    try:
+        await edit_game(interaction, **kwargs)
+        return True
+    except CONNECTION_ERRORS as e:
+        log.info("Skipped a frame of %s: %r", describe(interaction), e)
+        return False
+
+
+async def show_result(interaction: discord.Interaction, **kwargs) -> None:
+    """The result of a game that is settled already: on its message, or in a new one when that can't be changed."""
+    if not await try_edit(interaction, **kwargs) and interaction.channel is not None:
+        _rewind(kwargs)
+        try:
+            await interaction.channel.send(**tag(interaction.user), **kwargs)
+        except CONNECTION_ERRORS as e:
+            log.warning("Couldn't show the result of %s: %r", describe(interaction), e)
 
 
 def _rewind(kwargs: dict) -> None:

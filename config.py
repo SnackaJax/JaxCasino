@@ -143,8 +143,9 @@ DEALER_VOICE_NAME = os.getenv("DEALER_VOICE_NAME", "af_heart").strip()
 SPIN_FRENZY_RTP = min(max(_float("SPIN_FRENZY_RTP", 0.97), 0.85), 1.0)
 # Average share of bets paid back on the bonus spots (1.0 = break-even). The prize tables are reshaped to hit it.
 SPIN_FRENZY_BONUS_PAYBACK = min(max(_float("SPIN_FRENZY_BONUS_PAYBACK", 1.0), 0.85), 1.25)
-# How much more often bonus segments win than their share of the wheel (1 = fair share, 3 = three times as often).
-SPIN_FRENZY_BONUS_WEIGHT = min(max(_float("SPIN_FRENZY_BONUS_WEIGHT", 1.5), 1.0), 3.0)
+# How much more often bonus segments win than their share of the wheel (1 = fair share, 1.8 = almost twice as often).
+# From about 1.9 the prizes can't be made small enough any more to keep the payback above.
+SPIN_FRENZY_BONUS_WEIGHT = min(max(_float("SPIN_FRENZY_BONUS_WEIGHT", 1.5), 1.0), 1.8)
 SPIN_FRENZY_BET_SECONDS = min(max(_int("SPIN_FRENZY_BET_SECONDS", 15), 8), 60)
 # Most a single bet can win, as a multiple of that bet (0 = no limit)
 SPIN_FRENZY_MAX_WIN = max(0, _int("SPIN_FRENZY_MAX_WIN", 10000))

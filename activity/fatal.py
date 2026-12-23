@@ -9,6 +9,14 @@ from aiohttp import web
 CRUX = "crux:"   # a problem that starts with this is a crux; the rest is when it ends (unix time)
 
 
+def parse_json(text: str):
+    """json.loads for a message from a page. Brackets nested thousands deep are unreadable like any other bad message."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+
+
 def crux_problem(until: float) -> str:
     return f"{CRUX}{until}"
 

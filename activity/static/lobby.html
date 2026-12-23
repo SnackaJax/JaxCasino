@@ -93,6 +93,7 @@
     .lt { background: radial-gradient(ellipse at 50% 30%, #34489a, #0a1233); border-color: #24306b; }
     .lt:hover { box-shadow: 0 0 30px rgba(143, 233, 255, .55); }
     .lt .name { font-family: "Cinzel", Georgia, serif; font-weight: 900; color: #e9fbff; }
+    .card.lt .name { font-size: clamp(16px, 2vw, 23px); letter-spacing: 0; white-space: nowrap; }
     .lt .bolt { position: absolute; top: 10%; left: 50%; height: 62%; transform: translateX(-12%); filter: drop-shadow(0 0 6px #8fe9ff); }
     .rh { background: radial-gradient(ellipse at 50% 25%, #2b3350, #0d0f1c 75%); border-color: #f2c14e; }
     .rh:hover { box-shadow: 0 0 30px rgba(242, 193, 78, .6); }
@@ -110,6 +111,7 @@
       .card { width: 100%; aspect-ratio: 4 / 3.6; border-radius: 16px; padding: 10px 8px; gap: 3px; border-width: 2.5px; }
       .card .art { inset: 0 0 38% 0; }
       .card .name { font-size: 17px; letter-spacing: .5px; }
+      .card.lt .name { font-size: clamp(12px, 3.8vw, 15px); }
       .card .desc { font-size: 11px; line-height: 1.25; }
       .card:hover, .card:focus-visible { transform: none; }
     }

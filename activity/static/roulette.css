@@ -28,11 +28,11 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
 /* ------------------------------------------------------------------ header */
 .top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-width: 0; background: rgba(4, 8, 12, .6);
   border-bottom: 1px solid rgba(232, 189, 87, .25); }
-.logo { flex: none; font-family: var(--display); font-weight: 900; letter-spacing: 2px; font-size: clamp(16px, 2.3vw, 21px); color: var(--gold2);
+.logo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--display); font-weight: 900; letter-spacing: 2px; font-size: clamp(16px, 2.3vw, 21px); color: var(--gold2);
   white-space: nowrap; }
 .logo i { font-style: normal; color: var(--red); }
 .crumb { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.top-right { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .balance { display: flex; align-items: center; gap: 6px; background: #0d141d; border: 1px solid var(--line);
   padding: 4px 12px; border-radius: 99px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .balance.bump { animation: bump .5s ease; }

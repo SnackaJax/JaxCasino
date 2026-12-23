@@ -23,7 +23,6 @@ before the next player's turn starts.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import time
@@ -37,7 +36,7 @@ from utils.cards import Card, new_deck
 from utils.hand_eval import best_hand, hand_name
 from utils.rng import rng
 from activity.blackjack import CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, EMOTES, clean_chat
-from activity.fatal import refuse
+from activity.fatal import parse_json, refuse
 from utils.bignum import mul_floor
 from utils import bignum
 
@@ -58,6 +57,7 @@ TURN_TIME = 30            # seconds a player has to act
 NEXT_HAND_DELAY = 9       # seconds between hands (the showdown and the pot sliding to the winner play meanwhile)
 MAX_TIMEOUTS = 2          # consecutive timeouts before a player is removed
 MAX_TABLES = 8            # per server
+AWAY_GRACE = 180          # seconds a seat at a waiting table is kept for a player without the page open
 # the buy-ins a table can have (the blinds are a 50th and a 100th of it); the high-stakes ones at the end
 BUY_INS = (100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000,
            100_000_000, 250_000_000, 500_000_000)
@@ -131,7 +131,9 @@ class Seat:
     folded: bool = False
     all_in: bool = False
     acted: bool = False
+    acted_at: int | None = None     # the bet to match when they last acted in this betting round
     leaving: bool = False
+    hands: int = 0         # hands dealt at this seat
     timeouts: int = 0
     last: str = ""         # last action this hand, shown on the seat ("Check", "Raise 400", …)
     streak: int = 0        # hands won in a row at this seat: won more than put in; even leaves it, less ends it
@@ -141,6 +143,8 @@ class Seat:
         self.bet = self.committed = 0
         self.in_hand = True
         self.folded = self.all_in = self.acted = False
+        self.acted_at = None
+        self.hands += 1
         self.last = ""
 
     def put(self, amount: int) -> int:
@@ -223,6 +227,11 @@ class Table:
     def index_of(self, seat: Seat) -> int:
         return self.seats.index(seat)
 
+    def can_raise(self, s: Seat) -> bool:
+        """Someone who already acted may only raise again after a full raise. An all-in for less than the minimum raise
+        doesn't reopen the betting (several small ones that add up to a full raise do)."""
+        return s.acted_at is None or self.current_bet - s.acted_at >= self.min_raise
+
     # ---------------------------------------------------------------- what the page sees
     def summary(self) -> dict:
         return {"id": self.id, "name": self.name, "buy_in": self.buy_in, "sb": self.sb, "bb": self.bb,
@@ -264,7 +273,7 @@ class Table:
             out["to_call"] = min(to_call, me.stack)
             out["min_to"] = min(self.current_bet + self.min_raise, max_to)
             out["max_to"] = max_to
-            out["can_raise"] = me.stack > to_call
+            out["can_raise"] = me.stack > to_call and self.can_raise(me)
         return out
 
     async def push(self, event: dict | None = None) -> None:
@@ -276,36 +285,45 @@ class Table:
 
     # ---------------------------------------------------------------- seating
     async def add_player(self, user_id: int, name: str, avatar: bool) -> None:
-        if self.phase == "closed":
-            raise Rejected("This table is closed.")
-        if self.seat_of(user_id):
-            raise Rejected("You're already at this table.")
-        if self.room.table_of(user_id):
-            raise Rejected("You're already sitting at another table. Leave it first.")
-        if len(self.seats) >= self.max_players:
-            raise Rejected("This table is full.")
-        if not await self.db.try_debit(self.guild_id, user_id, self.buy_in):
-            bal = await self.db.get_balance(self.guild_id, user_id)
-            raise Rejected(f"The buy-in is {self.buy_in:,} but you only have {bal:,}.")
-        escrow_id = await self.db.open_escrow(self.guild_id, user_id, self.buy_in, GAME)
-        self.seats.append(Seat(user_id, name, avatar, self.buy_in, escrow_id, bought_in=self.buy_in))
-        self.note(f"{name} sat down with {self.buy_in:,}")
-        await self.room.push_me(user_id)
+        async with self.room.seating:      # one at a time in this room, so nobody sits down twice from two devices
+            if self.phase == "closed":
+                raise Rejected("This table is closed.")
+            if self.seat_of(user_id):
+                raise Rejected("You're already at this table.")
+            if self.room.table_of(user_id):
+                raise Rejected("You're already sitting at another table. Leave it first.")
+            if len(self.seats) >= self.max_players:
+                raise Rejected("This table is full.")
+            escrow_id = await self.db.take_stake(self.guild_id, user_id, self.buy_in, GAME)
+            if escrow_id is None:
+                bal = await self.db.get_balance(self.guild_id, user_id)
+                raise Rejected(f"The buy-in is {self.buy_in:,} but you only have {bal:,}.")
+            self.seats.append(Seat(user_id, name, avatar, self.buy_in, escrow_id, bought_in=self.buy_in))
+            self.note(f"{name} sat down with {self.buy_in:,}")
+            await self.room.push_me(user_id)
 
     async def cash_out(self, seat: Seat) -> None:
         """Returns the seat's stack to their balance and removes them from the table."""
         await self.db.settle_escrow(seat.escrow_id, self.guild_id, seat.user_id, seat.stack)
-        await self.db.record_game(self.guild_id, seat.user_id, seat.bought_in, seat.stack, GAME)
+        if seat.hands:      # sitting down and leaving again isn't a game
+            await self.db.record_game(self.guild_id, seat.user_id, seat.bought_in, seat.stack, GAME)
         log.info("Poker (Activity): user %s left table %s with %s (bought in %s)", seat.user_id, self.id,
                  f"{seat.stack:,}", f"{seat.bought_in:,}")
+        # The button stays where it was: when it or a seat before it goes, everyone behind it moves up a place.
+        if self.index_of(seat) <= self.dealer:
+            self.dealer -= 1
         self.seats.remove(seat)
         if seat.user_id == self.host_id and self.seats:
-            self.host_id = self.seats[0].user_id
+            here = [s for s in self.seats if s.user_id in self.room.viewers]
+            self.host_id = (here or self.seats)[0].user_id
         await self.room.push_me(seat.user_id)
 
     async def request_leave(self, seat: Seat) -> str:
         if self.phase == "playing" and seat.in_hand:
             seat.leaving = True
+            if seat.all_in and not seat.folded:
+                await self.push()
+                return "You're all in, so your hand plays on. You'll be cashed out when it ends."
             if not seat.folded:
                 if self.turn >= 0 and self.seats[self.turn] is seat:
                     self.apply(seat, "fold")
@@ -345,8 +363,6 @@ class Table:
     # ---------------------------------------------------------------- hand flow
     async def start_hand(self) -> None:
         self.next_task = None
-        old_ids = [s.user_id for s in self.seats]
-        old_dealer = old_ids[self.dealer] if 0 <= self.dealer < len(old_ids) else None
         for s in list(self.seats):
             if s.leaving or s.stack <= 0:
                 if s.stack <= 0 and not s.leaving:
@@ -361,19 +377,13 @@ class Table:
             for s in self.seats:
                 s.in_hand = False
                 s.bet = s.committed = 0
+                if s.user_id not in self.room.viewers:
+                    self.room.went_away(s.user_id)     # no turn clock runs at a waiting table
             await self.push()
             return
-        if old_dealer is None:
-            self.dealer = rng.randrange(len(self.seats))
-        else:
-            start = old_ids.index(old_dealer)
-            ids = [s.user_id for s in self.seats]
-            self.dealer = 0
-            for k in range(1, len(old_ids) + 1):
-                uid = old_ids[(start + k) % len(old_ids)]
-                if uid in ids:
-                    self.dealer = ids.index(uid)
-                    break
+        # the button goes to the next player (cash_out keeps it in place when someone leaves)
+        first = self.hand_no == 0 and self.dealer < 0
+        self.dealer = rng.randrange(len(self.seats)) if first else (self.dealer + 1) % len(self.seats)
         self.phase = "playing"
         self.hand_no += 1
         self.street = "preflop"
@@ -442,11 +452,14 @@ class Table:
         else:
             raise Rejected("Unknown action.")
         seat.acted = True
+        seat.acted_at = self.current_bet
         return ev
 
     def _raise(self, seat: Seat, target: int) -> dict:
         max_to = seat.bet + seat.stack
         min_to = self.current_bet + self.min_raise
+        if not self.can_raise(seat):
+            raise Rejected("You can only call or fold: the last all-in was less than a full raise.")
         if target <= self.current_bet:
             raise Rejected(f"You must raise to more than {self.current_bet:,}.")
         if target > max_to:
@@ -490,6 +503,7 @@ class Table:
         for s in self.seats:
             s.bet = 0
             s.acted = False
+            s.acted_at = None
             if s.in_hand and not s.folded and not s.all_in:
                 s.last = ""
         self.current_bet = 0
@@ -559,6 +573,9 @@ class Table:
             scores[id(s)] = score
             self.reveal[s.user_id] = {"hand": hand_name(score), "best": [card(c) for c in five]}
         pots = self.build_pots()
+        # What nobody matched of the highest bet comes back; the rest of a pot with one player left is a win.
+        put_in = sorted((s.committed for s in self.seats), reverse=True)
+        uncalled = put_in[0] - put_in[1]
         results = []
         self.won = {}
         payouts = []
@@ -567,20 +584,28 @@ class Table:
             amount -= rake
             best = max(scores[id(s)] for s in eligible)
             winners = self.order_from_dealer([s for s in eligible if scores[id(s)] == best])
+            pot_name = "pot" if len(pots) == 1 else ("main pot" if i == 0 else f"side pot {i}")
+            if len(eligible) == 1:
+                w = winners[0]
+                w.stack += amount
+                self.won[w.user_id] = self.won.get(w.user_id, 0) + amount
+                for part, back in ((amount - uncalled, False), (uncalled, True)):
+                    if part:
+                        payouts.append({"seat": self.index_of(w), "amount": part, "pot": i, "split": False,
+                                        "uncalled": back, "hand": ""})
+                        results.append(f"{w.name} gets back {part:,} (uncalled)" if back else
+                                       f"{w.name} wins the {pot_name} of {part:,}, the others folded")
+                continue
             share, rem = divmod(amount, len(winners))
             for w in winners:
                 got = share + (rem if w is winners[0] else 0)
                 w.stack += got
                 self.won[w.user_id] = self.won.get(w.user_id, 0) + got
                 payouts.append({"seat": self.index_of(w), "amount": got, "pot": i, "split": len(winners) > 1,
-                                "uncalled": len(eligible) == 1, "hand": spoken_hand(best)})
-            pot_name = "pot" if len(pots) == 1 else ("main pot" if i == 0 else f"side pot {i}")
-            if len(eligible) == 1:
-                results.append(f"{winners[0].name} gets back {amount:,} (uncalled)")
-            else:
-                names = ", ".join(w.name for w in winners)
-                verb = "split" if len(winners) > 1 else "wins"
-                results.append(f"{names} {verb} the {pot_name} of {amount:,} with {hand_name(best)}")
+                                "uncalled": False, "hand": spoken_hand(best)})
+            names = ", ".join(w.name for w in winners)
+            verb = "split" if len(winners) > 1 else "wins"
+            results.append(f"{names} {verb} the {pot_name} of {amount:,} with {hand_name(best)}")
         for line in results:
             self.note(line)
         self.result = " · ".join(results)
@@ -655,6 +680,9 @@ class Table:
         if self.timer and self.timer is not asyncio.current_task():
             self.timer.cancel()
         self.timer = asyncio.create_task(self._turn_timeout(token))
+        viewer = self.room.viewers.get(self.seats[self.turn].user_id)
+        if viewer:
+            viewer.acting = False      # their earlier move is done: they may answer as soon as the page hears of it
         await self.push({"kind": "turn", "seat": self.turn})
 
     async def _turn_timeout(self, token: int) -> None:
@@ -694,7 +722,7 @@ class Viewer:
     avatar: bool
     sockets: set = field(default_factory=set)
     watching: int | None = None
-    chats: list = field(default_factory=list)   # when this player last chatted
+    acting: bool = False          # their move is still being handled (an all-in call deals the whole board)
 
 
 class Room:
@@ -706,9 +734,49 @@ class Room:
         self.tables: dict[int, Table] = {}
         self.viewers: dict[int, Viewer] = {}
         self.next_id = 1
+        self.seating = asyncio.Lock()               # held while someone sits down
+        self.chats: dict[int, list[float]] = {}     # user id -> when they last chatted (kept when they reopen the page)
+        self.away: dict[int, float] = {}            # seated players without the page open -> since when
+        self.tasks: set[asyncio.Task] = set()
 
     def table_of(self, user_id: int) -> Table | None:
         return next((t for t in self.tables.values() if t.seat_of(user_id)), None)
+
+    def spawn(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)       # a reference, so it isn't garbage collected
+        task.add_done_callback(self.tasks.discard)
+        return task
+
+    def went_away(self, user_id: int) -> None:
+        """A seated player has no page open. At a waiting table nothing else would ever free their seat."""
+        if self.table_of(user_id) and user_id not in self.away:
+            self.away[user_id] = time.monotonic()
+            self.spawn(self._drop_away(user_id, self.away[user_id]))
+
+    async def _drop_away(self, user_id: int, since: float) -> None:
+        await asyncio.sleep(AWAY_GRACE)
+        if self.away.get(user_id) != since:
+            return                # they came back (and may have left again: that has its own countdown)
+        del self.away[user_id]
+        await self.unseat(user_id, waiting_only=True)
+
+    async def unseat(self, user_id: int, waiting_only: bool = False) -> None:
+        """Cashes a player out: at once, or after the hand they're in. waiting_only: only at a table that's waiting for
+        players (in a game the turn clock takes care of who is away)."""
+        t = self.table_of(user_id)
+        if t is None:
+            return
+        async with t.lock:
+            seat = t.seat_of(user_id)
+            if seat is None or t.phase == "closed" or (waiting_only and t.phase != "waiting"):
+                return
+            if t.phase == "playing":
+                seat.leaving = True        # start_hand cashes them out before the next deal
+                await t.push()
+            else:
+                await t.request_leave(seat)
+                log.info("Poker (Activity): user %s was away or left the casino and got their chips back", user_id)
 
     async def send(self, ws, data: dict) -> None:
         if ws.closed:
@@ -772,9 +840,14 @@ class Room:
                 raise Rejected("This server has the most poker tables it can have open. Join one of them.")
             t = Table(self, self.next_id, v.user_id, v.name, buy_in, max_players)
             self.next_id += 1
+            self.tables[t.id] = t      # before buying in, so opening one on a second device sees this table
             async with t.lock:
-                await t.add_player(v.user_id, v.name, v.avatar)
-                self.tables[t.id] = t
+                try:
+                    await t.add_player(v.user_id, v.name, v.avatar)
+                except BaseException:
+                    t.phase = "closed"
+                    self.tables.pop(t.id, None)
+                    raise
                 v.watching = t.id
                 await t.push()
             log.info("Poker (Activity): user %s opened table %s (buy-in %s, %s seats) in guild %s", v.user_id,
@@ -843,10 +916,10 @@ class Room:
         elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
             raise Rejected("Invalid chat.")
         now = time.monotonic()
-        v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
-        if len(v.chats) >= CHAT_BURST or (v.chats and now - v.chats[-1] < CHAT_GAP):
+        chats = self.chats[v.user_id] = [x for x in self.chats.get(v.user_id, ()) if now - x < CHAT_WINDOW]
+        if len(chats) >= CHAT_BURST or (chats and now - chats[-1] < CHAT_GAP):
             raise Rejected("Easy there! One at a time.")
-        v.chats.append(now)
+        chats.append(now)
         seat = t.seat_of(v.user_id)
         data = {"type": "chat", "table": t.id, "from": str(v.user_id), "name": v.name,
                 "seat": t.index_of(seat) if seat else -1}
@@ -871,6 +944,8 @@ class PokerHub:
                 for task in (t.timer, t.next_task):
                     if task:
                         task.cancel()
+            for task in list(room.tasks):
+                task.cancel()
 
     def welcome(self, user_id: int) -> dict:
         s = self.server.settings
@@ -879,6 +954,21 @@ class PokerHub:
                 "turn_time": TURN_TIME,
                 "max_tables": MAX_TABLES, "rake": config.POKER_RAKE, "server_voice": self.server.voice.available,
                 "emotes": EMOTES, "phrases": PHRASES}
+
+    async def handle(self, room: Room, viewer: Viewer, ws, data: dict) -> None:
+        """One message of a player, with every problem reported to their page."""
+        try:
+            await room.handle(viewer, data)
+        except Rejected as e:
+            await room.send(ws, {"type": "error", "message": str(e)})
+        except (ValueError, TypeError):
+            pass
+        except Exception:
+            log.exception("Poker (Activity): error handling %r from %s", str(data)[:200], viewer.user_id)
+            await room.send(ws, {"type": "error", "message": "Something went wrong with that."})
+        finally:
+            if data.get("type") == "act":
+                viewer.acting = False
 
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
@@ -889,7 +979,7 @@ class PokerHub:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "poker")
             if problem:
                 await refuse(ws, problem)
@@ -904,6 +994,7 @@ class PokerHub:
             if member.get("avatar_url"):
                 self.server.avatars[session.user_id] = member["avatar_url"]
             viewer.sockets.add(ws)
+            room.away.pop(session.user_id, None)
             seated = room.table_of(session.user_id)
             if seated:
                 viewer.watching = seated.id      # back at your table after closing the Activity
@@ -922,27 +1013,31 @@ class PokerHub:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":
                         await room.send(ws, {"type": "pong"})
                         continue
-                    await room.handle(viewer, data)
-                except Rejected as e:
-                    await room.send(ws, {"type": "error", "message": str(e)})
+                    if data.get("type") in ("chat", "watch"):
+                        await self.handle(room, viewer, ws, data)
+                    elif not viewer.acting:
+                        # In a task of its own: a move can take seconds (the last call of an all-in deals the whole
+                        # board), and meanwhile this player can chat and leave. A second move has to wait for it.
+                        viewer.acting = data.get("type") == "act"
+                        room.spawn(self.handle(room, viewer, ws, data))
+                    elif data.get("type") in ("leave", "stay"):
+                        room.spawn(self.handle(room, viewer, ws, data))
                 except (ValueError, TypeError):
                     continue
-                except Exception:
-                    log.exception("Poker (Activity): error handling %r from %s", msg.data[:200], viewer.user_id)
-                    await room.send(ws, {"type": "error", "message": "Something went wrong with that."})
         except (asyncio.TimeoutError, ValueError, TypeError):
             pass
         finally:
             if viewer is not None and room is not None:
                 viewer.sockets.discard(ws)
                 if not viewer.sockets:
-                    room.viewers.pop(viewer.user_id, None)   # a seated player keeps their seat
+                    room.viewers.pop(viewer.user_id, None)   # a seated player keeps their seat for a while
+                    room.went_away(viewer.user_id)
                 await room.push_room()
                 for t in list(room.tables.values()):
                     if t.seat_of(viewer.user_id):

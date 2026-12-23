@@ -133,7 +133,10 @@ const SUFFIX_EXP: Record<string, number> = {
 /** "1,500", "2.5k", "3m", "1.2b", "3.4t", "5qa", "2.1qi" ... as the exact digits of a whole number of credits
  * (any size, no rounding); null when it isn't one. */
 export function parseAmountExact(raw: string): string | null {
-  const s = raw.trim().toLowerCase().replace(/[,_\s]/g, "")
+  let s = raw.trim().toLowerCase().replace(/[_\s]/g, "")
+  // commas between groups of three digits are thousands separators; one other comma is a decimal comma ("2,5m")
+  if (/^\d{1,3}(,\d{3})+(?![\d,])/.test(s)) s = s.replace(/,/g, "")
+  else if (!s.includes(".")) s = s.replace(",", ".")
   const m = /^(\d+)(?:\.(\d+))?([a-z]{0,2})$/.exec(s)
   if (!m || !(m[3] in SUFFIX_EXP) || s.length > 400) return null
   const exp = SUFFIX_EXP[m[3]]

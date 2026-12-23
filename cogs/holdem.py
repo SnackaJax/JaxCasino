@@ -18,7 +18,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils import holdem_engine as E
-from utils.bignum import credits_text
+from utils.bignum import credits_text, short
 from utils.cards import Card, show
 from utils.checks import gambling_only
 from utils.economy import BetError, Wager, fmt, parse_amount, result_color, result_line, send_error, tag, take_bet
@@ -187,7 +187,7 @@ class AgainView(OwnedView):
         self.ante, self.aa = ante, aa
         self.used = False
         self.lock = asyncio.Lock()
-        self.again.label = f"Play again ({credits_text(ante)}" + (f" + {credits_text(aa)} AA" if aa else "") + ")"
+        self.again.label = f"Play again ({short(ante)}" + (f" + {short(aa)} AA" if aa else "") + ")"
 
     @discord.ui.button(label="Play again", style=discord.ButtonStyle.success, emoji="🔁")
     async def again(self, interaction: discord.Interaction, button: discord.ui.Button):

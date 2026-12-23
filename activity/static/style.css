@@ -79,7 +79,7 @@ body.discord-mobile #app { padding-top: max(env(safe-area-inset-top), var(--disc
   background: linear-gradient(180deg, var(--boost-bg), var(--boost-bg-dark)); border: 2px solid var(--boost-border);
   border-radius: 14px; padding: 3px 8px 7px;
   box-shadow: 0 6px 24px rgba(0,0,0,.5), 0 0 18px color-mix(in srgb, var(--boost-border) 35%, transparent); }
-.boost-label { font-size: clamp(8px, 1.8cqmin, 10px); letter-spacing: 3px; color: var(--muted); font-weight: 800; }
+.boost-label { font-size: clamp(10.5px, 2cqmin, 12px); letter-spacing: 2px; color: var(--muted); font-weight: 800; }
 .boost-windows { display: flex; gap: 6px; margin-top: 3px; }
 .boost-win { width: clamp(64px, 17cqw, 116px); height: clamp(26px, 8cqh, 42px); border-radius: 8px; background: var(--boost-window);
   border: 1px solid var(--boost-border); display: flex; align-items: center; justify-content: center; font-weight: 900;

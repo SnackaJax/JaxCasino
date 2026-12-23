@@ -5,6 +5,7 @@ import datetime as dt
 import io
 import logging
 import time
+from bisect import bisect_left
 
 import discord
 from discord import app_commands
@@ -12,7 +13,7 @@ from discord.ext import commands
 
 from cogs.serverstats import game_name
 from utils.balance_image import BalanceInfo, render_balance, signed
-from utils.economy import fmt
+from utils.economy import fmt, send_error
 from utils.stats_image import short
 from utils.views import ConfirmView, OwnedView
 from utils.bignum import credits_text
@@ -38,13 +39,16 @@ def when(ts: float) -> str:
     return f"{dt.datetime.fromtimestamp(ts):%d %b %H:%M}"
 
 
-def build_series(before: int | None, rows, since: float, now: float, current: int) -> list[tuple[float, int]]:
+def build_series(before: int | None, rows, since: float, now: float, current: int,
+                 lost: list[float] = ()) -> list[tuple[float, int]]:
+    """lost: when a whole bet was lost (Database.lost_bets). Credits that come in after that are something else than
+    that bet's payout, so then the fall was real."""
     rows = list(rows)
     pts: list[tuple[float, int]] = []
     for i, r in enumerate(rows):
         nxt = rows[i + 1] if i + 1 < len(rows) else None
         if (r["delta"] < 0 and nxt is not None and nxt["delta"] > 0 and nxt["ts"] - r["ts"] < DIP_WINDOW
-                and r["source"] is None):
+                and r["source"] is None and bisect_left(lost, r["ts"]) == bisect_left(lost, nxt["ts"])):
             continue
         pts.append((r["ts"], r["balance"]))
     if before is not None and since:
@@ -186,7 +190,8 @@ class PlayerStats(commands.Cog):
             since = reset_at
         user = await db.get_user(guild.id, member.id)
         before, rows = await db.balance_history(guild.id, member.id, since)
-        points = build_series(before, rows, since, now, user["balance"])
+        lost = await db.lost_bets(guild.id, member.id, since)
+        points = build_series(before, rows, since, now, user["balance"], lost)
         st = await db.player_stats(guild.id, member.id, since)
         cur = await db.stats_conn.execute(
             "SELECT MAX(ts) AS t FROM balance_log WHERE guild_id=? AND user_id=? AND source='rebuilt'",
@@ -194,11 +199,14 @@ class PlayerStats(commands.Cog):
         rebuilt_until = (await cur.fetchone())["t"]
         info, lines = build_page(member.display_name, period, points, st, user["balance"], rebuilt_until)
 
-        played = user["games_played"]
+        # the lottery isn't in the stored totals; the graph and the highlights above do count it
+        lottery = await db.lottery_totals(guild.id, member.id, reset_at or 0)
+        played = user["games_played"] + lottery["games"]
         winrate = f"{user['wins'] / played * 100:.1f}%" if played else "—"
-        net = user["total_won"] - user["total_wagered"]
-        lines.append(f"🎮 **{'Since stats reset' if reset_at else 'All-time'}:** {credits_text(played)} games · {winrate} won · {fmt(user['total_wagered'])} wagered · "
-                     f"net {'+' if net >= 0 else '-'}{fmt(abs(net))} · best win {fmt(user['biggest_win'])}")
+        wagered = user["total_wagered"] + lottery["wagered"]
+        net = user["total_won"] + lottery["paid"] - wagered
+        lines.append(f"🎮 **{'Since stats reset' if reset_at else 'All-time'}:** {credits_text(played)} games · {winrate} won · {fmt(wagered)} wagered · "
+                     f"net {'+' if net >= 0 else '-'}{fmt(abs(net))} · best win {fmt(max(user['biggest_win'], lottery['best']))}")
         streaks = await db.best_streaks(guild.id, member.id)
         if streaks:
             g, n = max(streaks.items(), key=lambda kv: kv[1])
@@ -225,6 +233,9 @@ class PlayerStats(commands.Cog):
     async def stats(self, interaction: discord.Interaction, user: discord.Member | None = None,
                     period: app_commands.Choice[str] | None = None):
         member = user or interaction.user
+        if member.bot:   # looking one up would open an account for it with the starting balance
+            await send_error(interaction, "Bots don't have stats.")
+            return
         key = period.value if period else "day"
         await interaction.response.defer()
         embed, file = await self.page(interaction.guild, member, key)

@@ -70,7 +70,7 @@ from activity.voice import DealerVoice
 from activity.weblogin import WEB_INSTANCE, WEB_SETTING, ListGuilds, WebLogin
 from utils.economy import Wager
 from utils.rng import rng
-from activity.fatal import crux_problem, fatal_text, refuse
+from activity.fatal import crux_problem, fatal_text, parse_json, refuse
 from utils import bignum
 
 log = logging.getLogger("jaxcasino.activity")
@@ -93,6 +93,12 @@ HISTORY = 24
 INSTANCE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")   # Discord's instance ids, e.g. i-123-gc-456-789
 INSTANCE_LOOKUP_TRIES = 3    # a 404 is asked again after 1s and 2s: a brand-new instance can take a moment to show up
 INSTANCE_CACHE_TTL = 10 * 60
+UNKNOWN_INSTANCE_TTL = 30      # seconds an instance Discord doesn't know isn't asked about again
+UNKNOWN_INSTANCE = "Discord doesn't know this game session. Close the Activity and open it again."
+# Questions to Discord about instances, per minute. A page can name any instance it likes, and Discord blocks the whole bot
+# when it asks too much.
+INSTANCE_LIMIT_PER_PLAYER = 10
+INSTANCE_LIMIT_TOTAL = 100
 # Sign-ins (/api/token). Every one makes the bot call Discord, and Discord temporarily bans an IP address that sends
 # it too many invalid requests, so made-up codes mustn't be passed on unlimited.
 TOKEN_LIMIT_PER_ADDRESS = 10   # per minute, from one address
@@ -555,6 +561,12 @@ class ActivityServer:
         self.chances = engine.configure(settings.rtp, settings.bonus_weight, settings.bonus_rtp)
         log.info("Spin Frenzy payback per spot: %s", ", ".join(
             f"{s} {engine.spot_rtp(s, self.chances):.1%}" for s in engine.SPOTS))
+        for s in engine.BONUSES:
+            pays = engine.spot_rtp(s, self.chances)
+            if pays > settings.bonus_rtp + 0.005:
+                log.warning("Spin Frenzy: %s pays back %.1f%%, more than the %.1f%% that is set. Its prizes can't be made "
+                            "smaller: lower SPIN_FRENZY_BONUS_WEIGHT or raise SPIN_FRENZY_BONUS_PAYBACK.", s, pays * 100,
+                            settings.bonus_rtp * 100)
         self.resolve_member = resolve_member
         self.client_secret = client_secret
         self.bot_token = bot_token
@@ -578,10 +590,12 @@ class ActivityServer:
         self.lightning = LightningHub(self)
         self.start_with: dict[int, tuple[str, float]] = {}   # user id -> (game page, expiry): see want_game
         self.instance_guilds: dict[str, tuple[int | None, float]] = {}   # instance id -> (guild id, expiry)
+        self.unknown_instances: dict[str, float] = {}   # instance ids Discord doesn't know -> until when not to ask again
         self.token_calls: dict[str, deque] = {}   # address ("" = everyone) -> times of recent sign-ins
         self.user_sockets: dict[int, weakref.WeakSet] = {}   # user id -> their open game connections
         # every open game connection -> (guild id, game, user id, name): who a message from the admin panel reaches
         self.connections: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.signed_in_with: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()   # ... -> its Session
         # playing on a website too (WEB_LOGIN_URL): list_guilds(user id) gives the servers they can play in there
         self.web = WebLogin(self, web_url, list_guilds) if web_url and list_guilds else None
 
@@ -657,7 +671,12 @@ class ActivityServer:
 
     @web.middleware
     async def no_cache(self, request: web.Request, handler):
-        resp = await handler(request)
+        if "\0" in request.path:      # no file has a zero byte in its name, and the file system refuses to look
+            raise web.HTTPNotFound()
+        try:
+            resp = await handler(request)
+        except RecursionError:        # JSON nested thousands deep
+            return web.json_response({"error": "bad request"}, status=400)
         if not request.path.startswith("/avatar/") and not request.path.startswith("/static/vendor/"):
             resp.headers["Cache-Control"] = "no-cache"
         return resp
@@ -665,7 +684,8 @@ class ActivityServer:
     # ------------------------------------------------------------------ http
     def html_page(self, name: str, path: str) -> web.Response:
         """A page of the casino, with the tags for link previews (activity/pagemeta.py)."""
-        return web.Response(text=self.pages.get(name, path), content_type="text/html")
+        text = self.pages.get(name, path)
+        return web.Response(text=text, content_type="text/html")
 
     async def favicon(self, request: web.Request) -> web.StreamResponse:
         return web.FileResponse(STATIC / "favicon.ico", headers={"Cache-Control": "public, max-age=86400"})
@@ -724,9 +744,13 @@ class ActivityServer:
         # header. A header can be made up by a caller, which is why there's an overall limit as well.
         address = (request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0]
                    or request.remote or "?").strip()[:64]
+        return self.count_ok(bucket, address, per_address, total)
+
+    def count_ok(self, bucket: str, who, limit_each: int, total: int) -> bool:
+        """Counts one more thing against a limit per minute for `who` and one for everyone together. False: too many."""
         now = time.monotonic()
         windows = []
-        for key, limit in ((f"{bucket}:{address}", per_address), (f"{bucket}:", total)):
+        for key, limit in ((f"{bucket}:{who}", limit_each), (f"{bucket}:", total)):
             calls = self.token_calls.setdefault(key, deque())
             while calls and now - calls[0] > 60:
                 calls.popleft()
@@ -790,9 +814,9 @@ class ActivityServer:
             return web.json_response({"error": "session expired"}, status=401)
         if not text or len(text) > 240:
             return web.json_response({"error": "bad text"}, status=400)
-        if not self.voice.allowed(session.user_id):
+        if not self.voice.allowed(session.user_id, text):
             return web.json_response({"error": "slow down"}, status=429)
-        wav = await self.voice.say(text)
+        wav = await self.voice.say(text, session.user_id)
         if wav is None:
             return web.json_response({"error": "no voice"}, status=503)
         return web.Response(body=wav, content_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
@@ -866,6 +890,11 @@ class ActivityServer:
         app_id = self.client_id()
         if not (app_id and self.bot_token and self.http):
             return claimed_guild, None
+        if self.unknown_instances.get(instance_id, 0) > now:
+            return None, UNKNOWN_INSTANCE
+        if not self.count_ok("instance", user_id, INSTANCE_LIMIT_PER_PLAYER, INSTANCE_LIMIT_TOTAL):
+            log.warning("Activity: too many instance lookups, refused one (user %s)", user_id)
+            return None, "Too many games are being opened right now. Wait a minute and try again."
         url = f"{API}/applications/{app_id}/activity-instances/{instance_id}"
         for attempt in range(INSTANCE_LOOKUP_TRIES):
             if attempt:
@@ -892,7 +921,10 @@ class ActivityServer:
             log.debug("Instance lookup for %s returned 404 (try %s of %s)", instance_id, attempt + 1,
                       INSTANCE_LOOKUP_TRIES)
         log.warning("Activity instance %s (user %s) is unknown to Discord; refused", instance_id, user_id)
-        return None, "Discord doesn't know this game session. Close the Activity and open it again."
+        if len(self.unknown_instances) > 1000:
+            self.unknown_instances = {k: v for k, v in self.unknown_instances.items() if v > now}
+        self.unknown_instances[instance_id] = time.time() + UNKNOWN_INSTANCE_TTL
+        return None, UNKNOWN_INSTANCE
 
     async def session_guild(self, session: Session, instance_id: str,
                             claimed: int | None) -> tuple[int | None, str | None]:
@@ -924,7 +956,7 @@ class ActivityServer:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             inst, player, problem = await self.join(hello, ws)
             if problem:
                 await refuse(ws, problem)
@@ -940,7 +972,7 @@ class ActivityServer:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":
@@ -982,24 +1014,41 @@ class ActivityServer:
             open_now.discard(old)
         if len(open_now) >= MAX_SOCKETS_PER_USER:
             return None, None, None, "You have the casino open in too many places. Close some of them and try again."
+        open_now.add(ws)      # counted before the checks below: those take a moment, and others can arrive meanwhile
+        admitted = False
         try:
-            claimed = int(hello.get("guild_id") or 0) or None
-        except (TypeError, ValueError):
+            guild_id, member, problem = await self._may_play(session, instance_id, hello.get("guild_id"))
+            if problem:
+                return None, None, None, problem
+            self.connections[ws] = (guild_id, game, session.user_id, str(member.get("name") or session.user_id))
+            self.signed_in_with[ws] = session
+            admitted = True
+            return session, guild_id, member, None
+        finally:
+            if not admitted:
+                open_now.discard(ws)
+
+    async def _may_play(self, session: Session, instance_id: str,
+                        claimed) -> tuple[int | None, dict | None, str | None]:
+        """Where this connection plays and as whom: (guild id, member, problem)."""
+        try:
+            claimed = int(claimed or 0) or None
+            if claimed and not 0 < claimed < 1 << 63:
+                claimed = None
+        except (TypeError, ValueError, OverflowError):
             claimed = None
         guild_id, problem = await self.session_guild(session, instance_id, claimed)
         if problem:
-            return None, None, None, problem
+            return None, None, problem
         if not guild_id:
-            return None, None, None, "The games only work in a server's voice channel, not in DMs."
+            return None, None, "The games only work in a server's voice channel, not in DMs."
         member = await self.resolve_member(guild_id, session.user_id)
         if member is None:
-            return None, None, None, "You need to be a member of this server (and the bot must be in it) to play."
+            return None, None, "You need to be a member of this server (and the bot must be in it) to play."
         until = await self.db.crux_until(guild_id, session.user_id)
         if until:   # on a /crux break
-            return None, None, None, crux_problem(until)
-        open_now.add(ws)
-        self.connections[ws] = (guild_id, game, session.user_id, str(member.get("name") or session.user_id))
-        return session, guild_id, member, None
+            return None, None, crux_problem(until)
+        return guild_id, member, None
 
     def online(self, guild_id: int) -> list[dict]:
         """Who has a game open in this server now: {id, name, game} for every player and game."""
@@ -1043,15 +1092,32 @@ class ActivityServer:
         return len(reached)
 
     async def kick_crux(self, guild_id: int, user_id: int, until: float) -> None:
-        """A player just started a /crux: their open games close and show the crux screen."""
-        text = fatal_text(crux_problem(until))
-        for ws in list(self.user_sockets.get(user_id, ())):
-            if not ws.closed:
-                try:
-                    await ws.send_str(text)
-                    await ws.close()
-                except Exception:
-                    pass
+        """A player just started a /crux: their open games in this server close and show the crux screen."""
+        await self.close_games(crux_problem(until), guild_id, user_id)
+
+    async def player_left(self, guild_id: int, user_id: int) -> None:
+        """Someone left the server, or was kicked or banned: the games they still have open there stop."""
+        await self.close_games("You're not a member of this server any more.", guild_id, user_id)
+
+    async def close_games(self, problem: str, guild_id: int | None = None, user_id: int | None = None,
+                          session: Session | None = None, web_only: bool = False) -> None:
+        """Closes open games, with the reason on the screen: of one server, one player and/or one session. A player who
+        is named also gets their chips from the poker table back (after the hand they're in)."""
+        text = fatal_text(problem)
+
+        async def close(ws) -> None:
+            try:
+                await ws.send_str(text)
+                await asyncio.wait_for(ws.close(), 5)
+            except Exception:
+                pass         # already gone
+        await asyncio.gather(*(close(ws) for ws, (gid, _, uid, _) in list(self.connections.items())
+                               if not ws.closed and guild_id in (None, gid) and user_id in (None, uid)
+                               and (session is None or self.signed_in_with.get(ws) is session)
+                               and (not web_only or getattr(self.signed_in_with.get(ws), "web", False))))
+        room = self.poker.rooms.get(guild_id)
+        if room is not None and user_id is not None:
+            await room.unseat(user_id)
 
     async def api_crux(self, request: web.Request) -> web.Response:
         """The menu asks right after signing in, so a player on a /crux break sees the crux screen straight away
@@ -1068,7 +1134,9 @@ class ActivityServer:
             return web.json_response({"until": None})
         try:
             claimed = int(body.get("guild_id") or 0) or None
-        except (TypeError, ValueError):
+            if claimed and not 0 < claimed < 1 << 63:
+                claimed = None
+        except (TypeError, ValueError, OverflowError):
             claimed = None
         guild_id, problem = await self.session_guild(session, instance_id, claimed)
         if problem or not guild_id:

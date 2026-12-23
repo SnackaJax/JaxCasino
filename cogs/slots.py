@@ -47,6 +47,11 @@ def credits(stake: int, line_bets: int) -> int:
     return mul_floor(stake, line_bets, pay_scale(), div=E.LINES)
 
 
+def spin_credits(stake: int, result: E.SpinResult) -> int:
+    """What one spin pays: its lines are added up first and only then rounded down to whole credits."""
+    return credits(stake, result.pay)
+
+
 def mult_text(x: float) -> str:
     return f"{x:.2f}".rstrip("0").rstrip(".") + "x"
 
@@ -73,7 +78,7 @@ def frame_for(result: E.SpinResult, stake: int, won_so_far: int, **kw) -> SlotFr
 def spin_message(stake: int, result: E.SpinResult) -> str:
     if not result.wins:
         return "No win"
-    total = sum(credits(stake, w.pay) for w in result.wins)
+    total = spin_credits(stake, result)
     if len(result.wins) == 1:
         w = result.wins[0]
         return f"Line {w.line + 1} · {w.count}× {E.SYMBOLS[w.symbol][0]} · {credits_text(total)}"
@@ -101,7 +106,7 @@ def paytable_embed() -> discord.Embed:
         f"{sym_name(E.SCATTER)} — 3 or more anywhere start free spins ({spins} spins). During free spins every "
         f"wild that lands **sticks** until they end, and 3 more comets add {E.RETRIGGER_SPINS} spins.\n\n"
         f"Maximum win: {credits_text(E.MAX_WIN)}x your bet per spin. Returns {config.SLOTS_RTP * 100:g}% of bets "
-        f"on average."
+        f"on average. A spin's win is rounded down to whole credits, so bets under about 100 pay back a little less."
         + (f"\n\n**Bonus buy:** `/slots buy:{E.BUY_NAME}` costs **{E.BUY_PRICE:g}x** your bet for a spin that is "
            f"sure to land {E.BUY_COMETS} comets ({E.FREE_SPINS[E.BUY_COMETS]} free spins). It pays back "
            f"{E.buy_rtp(config.SLOTS_RTP) * 100:.1f}% on average.{buy_limit_note()}" if config.SLOTS_BUYS else "")))
@@ -242,9 +247,9 @@ class Slots(commands.Cog):
         rnd = E.play_round(rng, mode)
         base = rnd.base
         cap = stake * E.MAX_WIN
-        base_won = min(sum(credits(stake, w.pay) for w in base.wins), cap)
+        base_won = min(spin_credits(stake, base), cap)
         # The whole round is decided now; if showing it fails part-way, this is what gets paid.
-        round_won = min(base_won + sum(credits(stake, w.pay) for s in rnd.free for w in s.wins), cap)
+        round_won = min(base_won + sum(spin_credits(stake, s) for s in rnd.free), cap)
 
         shown = False
 
@@ -325,7 +330,7 @@ class Slots(commands.Cog):
                                      free=(i, total), message=f"+{len(new_wilds)} STICKY WILD{plural}!"),
                            "\n".join([f"☄️ Free spin **{i}** of **{total}** · won so far {fmt(won)}", wild_line]))
                 await asyncio.sleep(1.2)
-            spin_won = sum(credits(stake, w.pay) for w in result.wins)
+            spin_won = spin_credits(stake, result)
             won = min(won + spin_won, stake * E.MAX_WIN)
             retrigger = len(result.scatters) >= 3 and i < E.MAX_FREE_SPINS
             if retrigger:

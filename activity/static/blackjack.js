@@ -874,7 +874,7 @@ area.addEventListener('pointercancel', endDrag);
 area.addEventListener('click', (e) => { if (performance.now() - dragEnded < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
 
 // Where each hand of a seat goes: split hands side by side, smaller cards the more hands there are. From RAIL_FROM
-// hands on (a seat can split up to 10) side by side gets too small, so only the hand in focus is laid out, and every
+// hands on (a seat can split up to 20) side by side gets too small, so only the hand in focus is laid out, and every
 // hand gets a small total in the "rail" between it and the circle, in up to two rows. The other hands' cards wait
 // (invisible) on their rail total: a card dealt to one of them flies there, and a hand coming into focus grows out
 // of it. `order` is a hand's place from left to right (the rail's two rows would mix them up).

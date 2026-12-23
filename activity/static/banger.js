@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // fmt: exact for any size (big balances arrive as strings of digits)
-import { fmt, num, minus, BIG_UNITS, huge } from './money.js';
+import { fmt, num, minus, BIG_UNITS, huge, restartNote } from './money.js';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BET_STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000, 500000,
   1e6, 2.5e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9];
@@ -42,7 +42,7 @@ const T = (ms) => (turbo ? ms * 0.5 : ms);
 
 class Aborted extends Error {}
 function guard(token) { if (token !== flow) throw new Aborted(); }
-const credits = (stake, x) => Math.floor(stake * x * W.scale + 1e-9);
+const credits = (stake, x) => { const v = stake * x * W.scale; return Math.floor(v + Math.max(1e-9, v * 4e-15)); };   // 4.1 x 100M is 410M, not 409,999,999
 
 // ------------------------------------------------------------------ sprites
 const IMG = {};
@@ -319,11 +319,7 @@ function onRestart(m) {
   restartState.done = m.done || 0;
   restartState.note = '';
   if (m.status === 'ok') { toast(`Back in the game! +${fmt(m.amount)} credits`, true); sfx.win(1); }
-  else if (m.status === 'in_game') restartState.note = 'You still have credits in an unfinished game in this server. Finish it first.';
-  else if (m.status === 'paid') {
-    const at = new Date(m.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    restartState.note = `Restarts are locked until ${at} because you sent credits with /pay recently.`;
-  }
+  else restartState.note = restartNote(m);
   renderBroke();
 }
 
@@ -399,6 +395,7 @@ function setupInfo() {
     started it in a voice call or with /bangerbash in a text channel. The panel on the right shows what the others are doing,
     and big wins (${W.big_win}x and up) and bonus triggers are announced to everyone.</p>
     <p>Maximum win ${fmt(W.max_win)}x your bet per spin. Banger Bash returns ${(W.rtp * 100).toFixed(0)}% of bets on average.
+    Wins are rounded down to whole credits, so bets under about 100 pay back a little less.
     Space bar spins. Turbo speeds up the animations; Auto keeps spinning until you stop it or a bonus starts.</p>`;
 }
 $('infoBtn').addEventListener('click', () => { sfx.click(); $('infoModal').classList.remove('hidden'); });

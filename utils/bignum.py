@@ -77,7 +77,7 @@ MAX_INPUT = 1000
 # Column names (and the names given to sums of them) that hold credits. The row factory turns their text form back
 # into ints; nothing else is touched (a TEXT column such as a setting's JSON is never converted).
 MONEY_NAMES = frozenset("""
-    balance amount wagered payout pot cost before after delta total_wagered total_won biggest_win
+    balance amount bought_in wagered payout pot cost before after delta total_wagered total_won biggest_win
     net paid profit loss held circulating added removed credits sent received stake bet
     t a p w held_before held_after edits_net all_wagered all_paid
 """.split())
@@ -376,16 +376,25 @@ def credits_text(n) -> str:
 
 
 def parse_decimal(s: str) -> Decimal | None:
-    """'2.5k', '1.2B', '3.4T', '5qa', '2.1Qi', '1e21' or plain digits (commas, spaces and _ allowed) as an exact
-    Decimal, with no float in between; None if it isn't a number like that (negative numbers aren't)."""
-    s = str(s).strip().lower().replace(",", "").replace("_", "").replace(" ", "")
+    """'2.5k', '1.2B', '3.4T', '5qa', '2.1Qi', '1e21' or plain digits (spaces and _ allowed) as an exact Decimal, with
+    no float in between; None if it isn't a number like that (negative numbers aren't). Commas count as thousands
+    separators only between groups of three digits ('1,234,567'); one other comma is a decimal comma ('2,5m')."""
+    s = str(s).strip().lower().replace("_", "").replace(" ", "")
     if len(s) > MAX_INPUT:
         return None
+    if "," in s:
+        if re.match(r"\d{1,3}(,\d{3})+(?![\d,])", s):
+            s = s.replace(",", "")
+        elif s.count(",") == 1 and "." not in s:
+            s = s.replace(",", ".")
+        else:
+            return None
     m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)(?:e(\d{1,4}))?([a-z]{0,2})", s)
     if not m or (m[3] and m[3] not in _PARSE_SUFFIXES):
         return None
     try:
-        return Decimal(m[1]).scaleb(int(m[2] or 0) + _PARSE_SUFFIXES.get(m[3], 0))
+        # as one text: arithmetic on a Decimal (scaleb too) rounds to 28 digits
+        return Decimal(f"{m[1]}e{int(m[2] or 0) + _PARSE_SUFFIXES.get(m[3], 0)}")
     except InvalidOperation:
         return None
 
@@ -400,12 +409,17 @@ def parse_short(s: str) -> int | None:
 
 # Payouts: a game multiplies a bet by a float (2.5, a crash multiplier, an RTP scale). A float only holds 15-16
 # digits, so for a bet past 2^52 the result is off by up to thousands of credits. These do the same sums exactly for
-# big amounts; below 2^52 they do the very float maths the games always did (left to right), so nothing changes there.
+# big amounts (mul_floor for every amount); below 2^52 the others do the float maths the games always did.
 _SMALL = 2 ** 52
 
 
 def _frac(x) -> Fraction:
-    return Fraction(x) if isinstance(x, int) else Fraction(repr(float(x)))
+    return Fraction(x) if isinstance(x, (int, Fraction)) else Fraction(repr(float(x)))
+
+
+def neat(x: float) -> Fraction:
+    """A multiplier that was added up in floats, as the decimal it stands for: 4.1, not 4.099999999999999."""
+    return Fraction(repr(round(float(x), 9)))
 
 
 def _product(amount: int, factors, div) -> Fraction:
@@ -416,12 +430,8 @@ def _product(amount: int, factors, div) -> Fraction:
 
 
 def mul_floor(amount: int, *factors, eps: float = 0.0, div=1) -> int:
-    """floor(amount * f1 * f2 ... / div + eps)."""
-    if abs(amount) < _SMALL:
-        v = amount
-        for f in factors:
-            v = v * f
-        return math.floor((v / div if div != 1 else v) + eps)
+    """floor(amount * f1 * f2 ... / div + eps). Always in fractions: a float can end just below a whole credit, and that
+    credit would be lost."""
     return math.floor(_product(amount, factors, div) + _frac(eps))
 
 

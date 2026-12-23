@@ -6,6 +6,7 @@ import discord
 
 import config
 from utils.bignum import credits_text, div_floor, mul_ceil, parse_decimal
+from utils.checks import in_gambling_channel
 from utils.crux import blocked_by_crux
 
 log = logging.getLogger("jaxcasino.bets")
@@ -31,12 +32,15 @@ class BetError(Exception):
 def parse_amount(raw: str, balance: int) -> int:
     """Parses '500', '1,000', '2.5k', '1m', '1.2b', '3.4t', bigger shortcuts ('5qa', '2qi', ... see
     bignum.SUFFIXES), 'half' or 'all'. Exact at any size (no float in between)."""
-    s = str(raw).strip().lower().replace(",", "").replace("_", "").replace(" ", "")
+    s = str(raw).strip().lower().replace("_", "").replace(" ", "")
     if s in ("all", "max", "allin", "all-in"):
         return balance
     if s == "half":
         return balance // 2
     value = parse_decimal(s)
+    raw = str(raw).strip()
+    if len(raw) > 50:        # it's repeated in the refusal, and Discord has a limit
+        raw = raw[:50] + "…"
     if value is None:
         if s.startswith("-"):
             raise BetError("The amount must be a positive number.")
@@ -56,10 +60,15 @@ def tag(user: discord.abc.User) -> dict:
 
 async def send_error(interaction: discord.Interaction, message: str) -> None:
     embed = discord.Embed(description=f"❌ {message}", color=discord.Color.red())
-    if interaction.response.is_done():
-        await interaction.followup.send(embed=embed, ephemeral=True)
-    else:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(embed=embed, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+    except discord.NotFound as e:
+        if e.code != 10062:       # 10062: Discord dropped the command because the answer came too late. No bet was
+            raise                 # taken, and Discord already told the player that the bot didn't respond.
+        log.info("Too late for Discord, so %s didn't see: %s", interaction.user.id, message)
 
 
 class Wager:
@@ -82,9 +91,9 @@ class Wager:
     @classmethod
     async def create(cls, db, guild_id: int, user_id: int, amount: int, game: str,
                      channel=None) -> "Wager | None":
-        if not await db.try_debit(guild_id, user_id, amount):
+        escrow_id = await db.take_stake(guild_id, user_id, amount, game)
+        if escrow_id is None:
             return None
-        escrow_id = await db.open_escrow(guild_id, user_id, amount, game)
         log.debug("%s: user %s bet %s (escrow #%s)", game, user_id, f"{amount:,}", escrow_id)
         wager = cls(db, guild_id, user_id, amount, game, escrow_id)
         wager.channel = channel
@@ -92,10 +101,9 @@ class Wager:
 
     async def add_stake(self, extra: int) -> bool:
         """Takes extra credits (blackjack double/split). Returns False if the player can't afford it."""
-        if self.settled or not await self.db.try_debit(self.guild_id, self.user_id, extra):
+        if self.settled or not await self.db.raise_stake(self.escrow_id, self.guild_id, self.user_id, extra):
             return False
         self.stake += extra
-        await self.db.update_escrow(self.escrow_id, self.stake)
         log.debug("%s: user %s added %s, stake now %s", self.game, self.user_id, f"{extra:,}", f"{self.stake:,}")
         return True
 
@@ -127,7 +135,11 @@ async def take_bet(interaction: discord.Interaction, raw: str, game: str, price:
     """Validates and takes a bet from the user. Sends an error and returns None if it fails.
     price: a bonus buy costs this many times the bet (rounded up); `half` and `all` then mean the biggest bet the
     player can buy it at. `what` names the buy in the error. The bet itself is kept as `wager.bet`."""
-    if await blocked_by_crux(interaction):   # "Deal again", "Spin again" and the like don't go through bot.py's check
+    # "Deal again", "Spin again" and the like don't go through the checks of the commands themselves
+    if await blocked_by_crux(interaction):
+        return None
+    if not await in_gambling_channel(interaction):
+        await send_error(interaction, "Games can't be played in this channel (any more).")
         return None
     db = interaction.client.db
     gid, uid = interaction.guild_id, interaction.user.id

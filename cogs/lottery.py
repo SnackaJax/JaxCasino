@@ -40,23 +40,19 @@ class Lottery(commands.Cog):
     def cog_unload(self):
         self.draw_loop.cancel()
 
-    async def draw(self, guild_id: int) -> tuple[discord.Embed, int | None]:
-        """Draws the lottery. Returns the announcement and the winner's user ID (None if nobody played)."""
-        state = await self.bot.db.lottery_state(guild_id)
-        tickets = await self.bot.db.lottery_tickets(guild_id)
-        if not tickets:
-            await self.bot.db.finish_lottery(guild_id, None, 0)
+    async def draw(self, guild_id: int, due_only: bool = False) -> tuple[discord.Embed, int | None] | None:
+        """Draws the lottery. Returns the announcement and the winner's user ID (None if nobody played), or None when
+        `due_only` and the round isn't due any more (an admin just drew it)."""
+        bonus = config.LOTTERY_BANK_BONUS
+        d = await self.bot.db.draw_lottery(guild_id, bonus, lambda users, tickets: rng.choices(users, weights=tickets)[0],
+                                           due_only)
+        if d is None:
+            return None
+        winner, pot, mine, total = d["winner"], d["pot"], d["mine"], d["total"]
+        if winner is None:
             log.info("Lottery in guild %s: no tickets sold", guild_id)
             return discord.Embed(title="🎟️ Lottery", color=discord.Color.light_grey(),
                                  description="No tickets were sold, so there was no draw. A new round has started."), None
-        users = [r["user_id"] for r in tickets]
-        weights = [r["tickets"] for r in tickets]
-        winner = rng.choices(users, weights=weights)[0]
-        pot = state["pot"]
-        bonus = config.LOTTERY_BANK_BONUS
-        await self.bot.db.finish_lottery(guild_id, winner, pot, bonus)
-        total = sum(weights)
-        mine = weights[users.index(winner)]
         log.info("Lottery in guild %s: user %s won %s (bank bonus %s) with %d of %d tickets",
                  guild_id, winner, f"{credits_text(pot + bonus)}", f"{credits_text(bonus)}", mine, total)
         return discord.Embed(
@@ -69,10 +65,10 @@ class Lottery(commands.Cog):
     async def draw_loop(self):
         for row in await self.bot.db.due_lotteries():
             try:
-                embed, winner = await self.draw(row["guild_id"])
+                drawn = await self.draw(row["guild_id"], due_only=True)
                 channel = self.bot.get_channel(row["channel_id"]) if row["channel_id"] else None
-                if channel and row["pot"] > 0:
-                    await channel.send(**winner_tag(winner), embed=embed)
+                if channel and drawn and drawn[1]:
+                    await channel.send(**winner_tag(drawn[1]), embed=drawn[0])
             except Exception:
                 log.exception("Lottery draw failed for guild %s", row["guild_id"])
 

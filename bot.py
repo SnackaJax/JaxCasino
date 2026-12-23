@@ -10,7 +10,7 @@ from discord.ext import commands
 
 import config
 from database import Database
-from utils.checks import NotAdmin, WrongChannel, in_gambling_channel, is_admin, is_chat_game
+from utils.checks import NotAdmin, WrongChannel, in_gambling_channel, is_admin, is_admin_command, is_chat_game
 from utils.crux import crux_embed, public_crux_embed
 from utils.economy import refund_unposted, send_error
 
@@ -125,7 +125,7 @@ class GambleTree(app_commands.CommandTree):
         if until:
             cmd = interaction.command
             root = (cmd.root_parent or cmd).name if cmd else ""
-            if root in ("crux", "shop", "buy") or (root in ("admin", "config")
+            if root in ("crux", "shop", "buy") or ((root in ("admin", "config") or is_admin_command(cmd))
                                   and await is_admin(interaction.client, interaction.user, interaction.guild)):
                 return True
             if interaction.type == discord.InteractionType.application_command:
@@ -146,6 +146,8 @@ class GambleTree(app_commands.CommandTree):
                 msg = "Games can only be played in " + ", ".join(f"<#{c}>" for c in sorted(error.channels)) + "."
             else:
                 msg = "No gambling channel has been set up yet. An admin can add one with `/config channel-add`."
+        elif isinstance(error, app_commands.TransformerError):
+            msg = "That player isn't in this server any more."
         elif isinstance(error, app_commands.CheckFailure):
             msg = "You can't use this command here."
         else:

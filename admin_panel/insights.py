@@ -31,7 +31,7 @@ def expected_payback() -> dict[str, dict]:
     except Exception:
         wheel = None
     out = {g: {"value": edge, "approx": False} for g in
-           ("coinflip", "dice", "crash", "higherlower", "mines", "tower", "horserace", "cockfight")}
+           ("coinflip", "dice", "crash", "higherlower", "mines", "tower", "horserace")}
     out.update({
         "slots": {"value": config.SLOTS_RTP, "approx": False},
         "bangerbash": {"value": config.BANGER_RTP, "approx": False},
@@ -40,7 +40,9 @@ def expected_payback() -> dict[str, dict]:
         "spinfrenzy": {"value": config.SPIN_FRENZY_RTP, "approx": True},
         "roulette": {"value": 36 / 37, "approx": False},
         "lightning": {"value": 36 / 37, "approx": False},
-        "blackjack": {"value": 0.995, "approx": True},
+        # above 100% on purpose: the dealer shows a ten less often, and a chicken's win chance grows with every win
+        "blackjack": {"value": 1.02, "approx": True},
+        "cockfight": {"value": 1.04, "approx": True},
         "holdem": {"value": 0.989, "approx": True},
         "videopoker": {"value": 0.995, "approx": True},
         "poker": {"value": 1 - config.POKER_RAKE, "approx": False},
@@ -297,7 +299,7 @@ async def _records(db: Database, guild_id: int, since: float, players: list[dict
 async def games(db: Database, guild_id: int, period: str) -> dict:
     since, now, b = await _window(db, guild_id, period)
     slots = await _slots(db, guild_id, since, b)
-    expected = expected_payback()
+    expected = await asyncio.to_thread(expected_payback)     # the first time it loads game code, which takes a while
     by_game: dict[str, dict] = {}
     players: dict[str, dict[int, dict]] = {}       # game -> player -> their rounds in it
     for r in slots:

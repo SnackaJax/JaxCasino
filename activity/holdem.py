@@ -32,7 +32,6 @@ changed), "notice", "error" and "fatal".
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -43,7 +42,7 @@ from aiohttp import web
 import config
 from activity.blackjack import (CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, MAX_BET_MULT, MIN_BETS, clean_chat,
                                 min_bets, next_unlock)
-from activity.fatal import refuse
+from activity.fatal import parse_json, refuse
 from activity.poker import EMOTES, PHRASES, QUICK_CHATS
 from utils import bignum
 from utils import holdem_engine as E
@@ -61,6 +60,7 @@ BET_TIME = 15                 # seconds of betting after the first chip of a rou
 DECIDE_TIME = 15              # seconds everyone has to call or fold
 MAX_TIMEOUTS = 2              # decisions timed out in a row before a player is taken off the table
 SIT_OUT_LIMIT = 5             # rounds in a row without a bet before a player is taken off the table
+AWAY_RECHECK = 5              # seconds between looks at someone who is away but still has cards on the table
 OFFLINE_GRACE = 60            # seconds a player who closed the Activity keeps an empty seat between rounds
 MAX_TABLES = 8                # per server
 MAX_SEATS = 7
@@ -655,7 +655,6 @@ class Viewer:
     avatar: bool
     sockets: set = field(default_factory=set)
     watching: int | None = None
-    chats: list = field(default_factory=list)
 
 
 class Room:
@@ -666,6 +665,8 @@ class Room:
         self.guild_id = guild_id
         self.tables: dict[int, Table] = {}
         self.viewers: dict[int, Viewer] = {}
+        self.chats: dict[int, list[float]] = {}     # user id -> when they last chatted (kept when they reopen the page)
+        self.tasks: set[asyncio.Task] = set()
         self.next_id = 1
         self.aa_on = True
         self.double_side = False
@@ -738,9 +739,9 @@ class Room:
                 raise Rejected("This server has the most Easy Hold'em tables it can have open. Join one of them.")
             t = Table(self, self.next_id, v.user_id, v.name, min_bet, max_players)
             self.next_id += 1
+            self.tables[t.id] = t      # before sitting down, so opening one on a second device sees this table
             async with t.lock:
                 await t.add_player(v.user_id, v.name, v.avatar, max_players // 2)
-                self.tables[t.id] = t
                 v.watching = t.id
                 await t.push()
             log.info("Easy Hold'em (Activity): user %s opened table %s (antes %s-%s, %s seats) in guild %s",
@@ -815,10 +816,10 @@ class Room:
         elif not isinstance(chat_id, int) or isinstance(chat_id, bool) or not 0 <= chat_id < len(QUICK_CHATS):
             raise Rejected("Invalid chat.")
         now = time.monotonic()
-        v.chats = [x for x in v.chats if now - x < CHAT_WINDOW]
-        if len(v.chats) >= CHAT_BURST or (v.chats and now - v.chats[-1] < CHAT_GAP):
+        chats = self.chats[v.user_id] = [x for x in self.chats.get(v.user_id, ()) if now - x < CHAT_WINDOW]
+        if len(chats) >= CHAT_BURST or (chats and now - chats[-1] < CHAT_GAP):
             raise Rejected("Easy there! One at a time.")
-        v.chats.append(now)
+        chats.append(now)
         seat = t.seat_of(v.user_id)
         data = {"type": "chat", "table": t.id, "from": str(v.user_id), "name": v.name,
                 "seat": t.index_of(seat) if seat else -1}
@@ -834,17 +835,24 @@ class Room:
         s = t.seat_of(user_id) if t else None
         if not s:
             return
-        s.offline_since = None if online else time.time()
+        s.offline_since = since = None if online else time.time()
         if not online:
-            asyncio.create_task(self._drop_later(t, user_id))
+            task = asyncio.create_task(self._drop_later(t, user_id, since))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
 
-    async def _drop_later(self, t: Table, user_id: int) -> None:
+    async def _drop_later(self, t: Table, user_id: int, since: float) -> None:
+        """Frees the seat of someone who stays away: after a while, or once the round they're in is over."""
         await asyncio.sleep(OFFLINE_GRACE + 1)
-        if t.id not in self.tables or user_id in self.viewers:
-            return
-        async with t.lock:
-            if t.phase != "closed":
+        while t.id in self.tables:
+            s = t.seat_of(user_id)
+            if s is None or s.offline_since != since:
+                return
+            async with t.lock:
+                if t.phase == "closed":
+                    return
                 await t.drop_if_away(user_id)
+            await asyncio.sleep(AWAY_RECHECK)
 
 
 class HoldemHub:
@@ -901,7 +909,7 @@ class HoldemHub:
             first = await ws.receive(timeout=20)
             if first.type != aiohttp.WSMsgType.TEXT:
                 return ws
-            hello = json.loads(first.data)
+            hello = parse_json(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "holdem")
             if problem:
                 await refuse(ws, problem)
@@ -939,7 +947,7 @@ class HoldemHub:
                 if count > MAX_MESSAGES_PER_SECOND:
                     continue
                 try:
-                    data = json.loads(msg.data)
+                    data = parse_json(msg.data)
                     if not isinstance(data, dict):
                         continue
                     if data.get("type") == "ping":

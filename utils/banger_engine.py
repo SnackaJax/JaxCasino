@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 import sys
 from dataclasses import dataclass, field
-from utils.bignum import credits_text, mul_ceil, mul_floor
+from utils.bignum import credits_text, mul_ceil, mul_floor, neat
 
 REELS = 5
 ROWS = 3
@@ -330,6 +330,9 @@ def _feature_spin(rng, feature: str) -> Spin:
         reels = sorted(rng.sample(range(1, REELS), 2 if rng.random() < 0.25 else 1))
         for r in reels:
             grid[r] = [WILD] * ROWS
+            # A grill under a hot reel never counted. It isn't shown landing either, so three grills on the reels
+            # always mean a Grill Bonus.
+            landed[r] = [_pick(rng, _PAYING_PICKER) if s == SCATTER else s for s in landed[r]]
         detail = {"reels": reels}
     elif feature == "mystery":
         cells = [(r, row) for r in range(REELS) for row in range(ROWS) if grid[r][row] != SCATTER]
@@ -630,7 +633,7 @@ def buy_rtp(mode: str, rtp: float) -> float:
 
 def credits(stake: int, x: float, rtp: float) -> int:
     """`stake` is the bet the pays are multiples of (for a bonus buy: the bet, not the price paid)."""
-    return mul_floor(stake, x, scale(rtp), eps=1e-9)
+    return mul_floor(stake, neat(x), scale(rtp), eps=1e-9)
 
 
 def payout(stake: int, rnd: Round, rtp: float, bet: int | None = None) -> int:

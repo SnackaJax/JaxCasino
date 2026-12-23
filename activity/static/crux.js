@@ -39,7 +39,7 @@
     el.innerHTML = `<div class="crux-card">
       <div class="crux-ice">🧊</div>
       <h1>You have a crux</h1>
-      <p>You're taking a break from the casino. The games and the bot's commands are off for you until it ends.</p>
+      <p>You're taking a break from the casino. The games and the bot's commands (except the shop) are off for you until it ends.</p>
       <div class="crux-label">Time left</div>
       <div class="crux-left" id="cruxLeft">${left(until - Date.now() / 1000)}</div>
       <p class="crux-small">Ends ${ends}</p>

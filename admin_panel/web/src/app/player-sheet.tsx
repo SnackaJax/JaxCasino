@@ -294,7 +294,7 @@ function CruxBanner({ guildId, player }: { guildId: string; player: Player }) {
       </div>
       <p className="text-muted-foreground text-[11px]">
         {active ? "The new length counts from now. " : ""}10 minutes up to a year. Their open games close and show the crux
-        screen; no games or commands for them until it ends.
+        screen; no games or commands (except the shop) for them until it ends.
       </p>
     </form>
   ) : null

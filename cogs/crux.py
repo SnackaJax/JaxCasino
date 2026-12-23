@@ -35,7 +35,7 @@ class Crux(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="crux", description="Take a break from the casino: no games or commands until it ends.")
+    @app_commands.command(name="crux", description="Take a break from the casino: no games or commands (except the shop) until it ends.")
     @app_commands.describe(duration="How long, for example 2h, 3d, 1w or 1d12h (10 minutes to a year)")
     async def crux(self, interaction: discord.Interaction, duration: str):
         gid, uid = interaction.guild_id, interaction.user.id
@@ -62,7 +62,7 @@ class Crux(commands.Cog):
                 title="🧊 Crux",
                 description=(f"Are you sure you want to {what}? For **{describe(seconds)}**, until "
                              f"<t:{int(until)}:F>, you can't play any game here, open the casino Activity or use "
-                             "the bot's other commands.\n\n**You can't undo this yourself**: only a server admin "
+                             "the bot's other commands, except the shop.\n\n**You can't undo this yourself**: only a server admin "
                              "can end it early."),
                 color=discord.Color.orange()),
             view=view, ephemeral=True)

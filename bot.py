@@ -117,12 +117,12 @@ class GambleTree(app_commands.CommandTree):
         if interaction.guild is None:
             await interaction.response.send_message("This bot only works inside a server.", ephemeral=True)
             return False
-        # /crux: someone on a break can only look at their crux (/crux); admins keep their admin commands
+        # /crux: someone on a break can only look at their crux (/crux) and use the shop; admins keep their admin commands
         until = await interaction.client.db.crux_until(interaction.guild.id, interaction.user.id)
         if until:
             cmd = interaction.command
             root = (cmd.root_parent or cmd).name if cmd else ""
-            if root == "crux" or (root in ("admin", "config")
+            if root in ("crux", "shop", "buy") or (root in ("admin", "config")
                                   and await is_admin(interaction.client, interaction.user, interaction.guild)):
                 return True
             if interaction.type == discord.InteractionType.application_command:

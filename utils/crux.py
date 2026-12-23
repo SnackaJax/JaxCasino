@@ -42,7 +42,7 @@ def crux_embed(until: float) -> discord.Embed:
         title="🧊 You have a crux",
         description=(f"You're taking a break from the casino. It ends <t:{int(until)}:F> "
                      f"(**<t:{int(until)}:R>**).\n\n"
-                     "Until then the games, the Activity and the other commands are off for you. "
+                     "Until then the games, the Activity and the other commands are off for you, except the shop. "
                      "Only a server admin can end it early."),
         color=discord.Color.blue(),
     )

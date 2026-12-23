@@ -37,7 +37,7 @@ from utils.cards import Card, new_deck
 from utils.hand_eval import best_hand, hand_name
 from utils.rng import rng
 from activity.blackjack import CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, EMOTES, clean_chat
-from activity.fatal import fatal_text
+from activity.fatal import refuse
 from utils.bignum import mul_floor
 from utils import bignum
 
@@ -892,7 +892,7 @@ class PokerHub:
             hello = json.loads(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "poker")
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             room = self.rooms.get(guild_id)
             if room is None:

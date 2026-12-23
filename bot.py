@@ -91,7 +91,10 @@ def _button_label(interaction: discord.Interaction) -> str:
         for row in interaction.message.components:
             for c in getattr(row, "children", []):
                 if getattr(c, "custom_id", None) == custom_id:
-                    return c.label or (str(c.emoji) if c.emoji else custom_id)
+                    # a dropdown menu has a placeholder instead of a label and an emoji
+                    emoji = getattr(c, "emoji", None)
+                    return (getattr(c, "label", None) or getattr(c, "placeholder", None)
+                            or (str(emoji) if emoji else str(custom_id)))
     return str(custom_id)
 
 

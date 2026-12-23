@@ -33,7 +33,7 @@ import config
 from utils import heist_engine as E
 from utils.economy import Wager
 from utils.rng import rng
-from activity.fatal import fatal_text
+from activity.fatal import refuse
 from utils import bignum
 
 log = logging.getLogger("jaxcasino.activity.heist")
@@ -286,7 +286,7 @@ class HeistHub:
             hello = json.loads(first.data)
             table, player, problem = await self.join(hello, ws)
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             window_start, count = time.monotonic(), 0
             async for msg in ws:

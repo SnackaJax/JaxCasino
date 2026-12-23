@@ -11,6 +11,7 @@ from utils.checks import gambling_only
 from utils.economy import fmt, fmt_mult, result_color, result_line, send_error, take_bet, tag
 from utils.rng import rng
 from utils.bignum import credits_text, mul_floor
+from utils.views import edit_game, post_game
 
 BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
 
@@ -68,7 +69,7 @@ class Instant(commands.Cog):
         if not wager:
             return
         mult = round(2 * (1 - config.HOUSE_EDGE), 2)
-        await interaction.response.send_message(**tag(interaction.user), embed=discord.Embed(
+        await post_game(interaction, **tag(interaction.user), embed=discord.Embed(
             title="🪙 Coinflip", description=f"Flipping... you called **{side.name}**",
             color=discord.Color.gold()))
         await asyncio.sleep(1.5)
@@ -82,7 +83,7 @@ class Instant(commands.Cog):
             color=result_color(wager.stake, payout),
         )
         embed.set_footer(text=f"Bet {credits_text(wager.stake)} on {side.name} · pays {mult}x")
-        await interaction.edit_original_response(embed=embed)
+        await edit_game(interaction, embed=embed)
 
     # ---------------------------------------------------------------- dice
     @app_commands.command(name="dice", description="Roll 1-100. Bet the roll lands over or under your target.")
@@ -116,7 +117,7 @@ class Instant(commands.Cog):
             ),
             color=result_color(wager.stake, payout),
         )
-        await interaction.response.send_message(**tag(interaction.user), embed=embed)
+        await post_game(interaction, **tag(interaction.user), embed=embed)
 
     # ------------------------------------------------------------ roulette
     @app_commands.command(name="roulette", description="European roulette (single zero).")
@@ -137,7 +138,7 @@ class Instant(commands.Cog):
         wager = await take_bet(interaction, bet, "roulette")
         if not wager:
             return
-        await interaction.response.send_message(**tag(interaction.user), embed=discord.Embed(
+        await post_game(interaction, **tag(interaction.user), embed=discord.Embed(
             title="🎡 Roulette", description=f"The ball is spinning... you bet on **{name}**",
             color=discord.Color.dark_green()))
         await asyncio.sleep(2)
@@ -150,7 +151,7 @@ class Instant(commands.Cog):
                          f"You bet on **{name}** ({mult}x)\n\n{result_line(wager.stake, payout, bal)}"),
             color=result_color(wager.stake, payout),
         )
-        await interaction.edit_original_response(embed=embed)
+        await edit_game(interaction, embed=embed)
 
     # --------------------------------------------------------------- wheel
     @app_commands.command(name="wheel", description="Spin the wheel of fortune for a multiplier.")
@@ -164,7 +165,7 @@ class Instant(commands.Cog):
         pos = rng.randrange(len(WHEEL))
         embed = discord.Embed(title="🎡 Wheel of Fortune", color=discord.Color.blurple(),
                               description=f"{wheel_strip(pos)}\n\n{WHEEL_LEGEND}")
-        await interaction.response.send_message(**tag(interaction.user), embed=embed)
+        await post_game(interaction, **tag(interaction.user), embed=embed)
         # Spin forward a few frames, slowing down, then land on `final`.
         total = len(WHEEL) * 2 + (final - pos) % len(WHEEL)
         steps = [total // 2, total // 4, total - total // 2 - total // 4]
@@ -172,14 +173,14 @@ class Instant(commands.Cog):
             await asyncio.sleep(0.9)
             pos = (pos + step) % len(WHEEL)
             embed.description = f"{wheel_strip(pos)}\n\n{WHEEL_LEGEND}"
-            await interaction.edit_original_response(embed=embed)
+            await edit_game(interaction, embed=embed)
         mult = WHEEL[final]
         payout = mul_floor(wager.stake, mult)
         bal = await wager.settle(payout)
         embed.description = (f"{wheel_strip(final)}\n\nLanded on **{fmt_mult(mult)}**\n\n"
                              f"{result_line(wager.stake, payout, bal)}\n\n{WHEEL_LEGEND}")
         embed.color = result_color(wager.stake, payout)
-        await interaction.edit_original_response(embed=embed)
+        await edit_game(interaction, embed=embed)
 
 
 async def setup(bot):

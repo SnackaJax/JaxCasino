@@ -9,7 +9,7 @@ from utils.cards import Card, new_deck
 from utils.checks import gambling_only
 from utils.economy import Wager, fmt, result_color, result_line, take_bet, tag
 from utils.hand_eval import eval5
-from utils.views import OwnedView
+from utils.views import OwnedView, answer_edit, game_message, post_game
 
 PAYTABLE = [
     ("Royal Flush", 800),
@@ -49,7 +49,7 @@ class HoldButton(discord.ui.Button):
                 return await interaction.response.defer()
             view.held[self.index] = not view.held[self.index]
             view.refresh()
-            await interaction.response.edit_message(embed=view.embed(), view=view)
+            await answer_edit(interaction, embed=view.embed(), view=view)
 
 
 class VideoPokerView(OwnedView):
@@ -114,7 +114,7 @@ class VideoPokerView(OwnedView):
             if self.finished:
                 return await interaction.response.defer()
             await self.finish()
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def on_timeout(self) -> None:
         async with self.lock:
@@ -141,8 +141,8 @@ class VideoPoker(commands.Cog):
         if not wager:
             return
         view = VideoPokerView(wager, interaction.user)
-        await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), view=view)
-        view.message = await interaction.original_response()
+        await post_game(interaction, **tag(interaction.user), embed=view.embed(), view=view)
+        view.message = await game_message(interaction)
 
 
 async def setup(bot):

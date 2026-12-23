@@ -188,7 +188,7 @@ class PlayerStats(commands.Cog):
         before, rows = await db.balance_history(guild.id, member.id, since)
         points = build_series(before, rows, since, now, user["balance"])
         st = await db.player_stats(guild.id, member.id, since)
-        cur = await db.conn.execute(
+        cur = await db.stats_conn.execute(
             "SELECT MAX(ts) AS t FROM balance_log WHERE guild_id=? AND user_id=? AND source='rebuilt'",
             (guild.id, member.id))
         rebuilt_until = (await cur.fetchone())["t"]

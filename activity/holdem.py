@@ -43,7 +43,7 @@ from aiohttp import web
 import config
 from activity.blackjack import (CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, MAX_BET_MULT, MIN_BETS, clean_chat,
                                 min_bets, next_unlock)
-from activity.fatal import fatal_text
+from activity.fatal import refuse
 from activity.poker import EMOTES, PHRASES, QUICK_CHATS
 from utils import bignum
 from utils import holdem_engine as E
@@ -904,7 +904,7 @@ class HoldemHub:
             hello = json.loads(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "holdem")
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             room = self.rooms.get(guild_id)
             if room is None:

@@ -11,7 +11,7 @@ import config
 from utils.checks import gambling_only
 from utils.economy import Wager, fmt, fmt_mult, result_color, result_line, take_bet, tag
 from utils.rng import rng
-from utils.views import OwnedView
+from utils.views import OwnedView, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 log = logging.getLogger("jaxcasino.crash")
@@ -145,8 +145,8 @@ class Crash(commands.Cog):
         if not wager:
             return
         view = CrashView(wager, interaction.user, round(auto_cashout, 2) if auto_cashout else None)
-        await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), view=view)
-        view.message = await interaction.original_response()
+        await post_game(interaction, **tag(interaction.user), embed=view.embed(), view=view)
+        view.message = await game_message(interaction)
         view.task = asyncio.create_task(view.run())  # keep a reference so it isn't garbage collected
 
 

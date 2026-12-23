@@ -70,7 +70,7 @@ from activity.voice import DealerVoice
 from activity.weblogin import WEB_INSTANCE, WEB_SETTING, ListGuilds, WebLogin
 from utils.economy import Wager
 from utils.rng import rng
-from activity.fatal import crux_problem, fatal_text
+from activity.fatal import crux_problem, fatal_text, refuse
 from utils import bignum
 
 log = logging.getLogger("jaxcasino.activity")
@@ -927,7 +927,7 @@ class ActivityServer:
             hello = json.loads(first.data)
             inst, player, problem = await self.join(hello, ws)
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             window_start, count = time.monotonic(), 0
             async for msg in ws:

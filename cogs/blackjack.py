@@ -15,10 +15,10 @@ from utils.cards import HIDDEN, Card, new_deck, show
 from utils.checks import gambling_only
 from utils.economy import fmt, result_color, result_line, take_bet, Wager, tag
 from utils.rng import rng
-from utils.views import OwnedView
+from utils.views import OwnedView, answer_edit, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
-MAX_HANDS = 10
+MAX_HANDS = 20
 COMPACT_FROM = 5      # from this many split hands the embed shows them in short lines, in two fields
 DECKS = 6
 RESHUFFLE_AT = 0.25   # a fresh shoe once fewer than this share of its cards are left (the Activity's tables too)
@@ -223,7 +223,7 @@ class BlackjackView(OwnedView):
 
     async def update(self, interaction: discord.Interaction) -> None:
         view = self.next_view()
-        await interaction.response.edit_message(embed=self.embed(), view=view)
+        await answer_edit(interaction, embed=self.embed(), view=view)
         view.message = interaction.message
 
     async def on_timeout(self) -> None:
@@ -350,8 +350,8 @@ async def start_game(interaction: discord.Interaction, wager: Wager) -> None:
         bal = await wager.settle(payout)
         view.summary = result_line(wager.stake, payout, bal)
     shown = view.next_view()
-    await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), view=shown)
-    shown.message = await interaction.original_response()
+    await post_game(interaction, **tag(interaction.user), embed=view.embed(), view=shown)
+    shown.message = await game_message(interaction)
 
 
 class Blackjack(commands.Cog):

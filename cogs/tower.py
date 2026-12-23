@@ -10,7 +10,7 @@ import config
 from utils.checks import gambling_only
 from utils.economy import Wager, fmt, fmt_mult, result_color, result_line, take_bet, tag
 from utils.rng import rng
-from utils.views import OwnedView
+from utils.views import OwnedView, answer_edit, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 FLOORS = 8
@@ -117,7 +117,7 @@ class TowerView(OwnedView):
                     await self.end(mul_floor(self.wager.stake, m), f"🏆 You reached the top at {fmt_mult(m)}!")
                 else:
                     self.refresh()
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def cash_out(self, interaction: discord.Interaction) -> None:
         async with self.lock:
@@ -125,7 +125,7 @@ class TowerView(OwnedView):
                 return await interaction.response.defer()
             m = self.mult_at(self.floor)
             await self.end(mul_floor(self.wager.stake, m), f"💰 Cashed out at {fmt_mult(m)}!")
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def on_timeout(self) -> None:
         async with self.lock:
@@ -165,8 +165,8 @@ class Tower(commands.Cog):
         if not wager:
             return
         view = TowerView(wager, interaction.user, difficulty.value if difficulty else "medium")
-        await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), view=view)
-        view.message = await interaction.original_response()
+        await post_game(interaction, **tag(interaction.user), embed=view.embed(), view=view)
+        view.message = await game_message(interaction)
 
 
 async def setup(bot):

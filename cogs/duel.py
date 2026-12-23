@@ -10,7 +10,7 @@ from utils.checks import gambling_only
 from utils.crux import blocked_by_crux
 from utils.economy import Wager, fmt, send_error, take_bet
 from utils.rng import rng
-from utils.views import BaseView
+from utils.views import BaseView, game_message, post_game
 from utils.bignum import credits_text
 
 log = logging.getLogger("jaxcasino.duel")
@@ -276,10 +276,10 @@ class Duels(commands.Cog):
             title=d.title, color=discord.Color.orange(),
             description=f"{d.players_line()}\n\n{opponent.mention}, do you accept? (expires in {CHALLENGE_TIME}s)")
         view = ChallengeView(d)
-        await interaction.response.send_message(
-            content=d.content, embed=embed, view=view,
+        await post_game(
+            interaction, content=d.content, embed=embed, view=view,
             allowed_mentions=discord.AllowedMentions(users=[interaction.user, opponent], roles=False, everyone=False))
-        d.message = await interaction.original_response()
+        d.message = await game_message(interaction)
 
 
 async def setup(bot):

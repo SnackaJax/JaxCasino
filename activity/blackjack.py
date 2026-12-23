@@ -62,7 +62,7 @@ import config
 from cogs.blackjack import MAX_HANDS, card_value, draw_upcard, hand_value, is_blackjack
 from utils.cards import Card, new_deck
 from utils.economy import Wager
-from activity.fatal import fatal_text
+from activity.fatal import refuse
 from utils.bignum import mul_floor
 from utils import bignum
 from utils import side_promo
@@ -1350,7 +1350,7 @@ class BlackjackHub:
             hello = json.loads(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, "blackjack")
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             room = self.rooms.get(guild_id)
             if room is None:

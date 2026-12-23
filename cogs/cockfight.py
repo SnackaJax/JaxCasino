@@ -14,6 +14,7 @@ from utils.economy import fmt, result_color, result_line, send_error, take_bet, 
 from utils.rng import rng
 from utils.shop import get_prices, price_text
 from utils.bignum import credits_text, mul_floor
+from utils.views import edit_game, post_game
 
 log = logging.getLogger("jaxcasino.cockfight")
 
@@ -89,12 +90,12 @@ class Cockfight(commands.Cog):
         embed = discord.Embed(title="🐓 Cockfight", color=discord.Color.orange(),
                               description=f"{header}\n\nThe fighters enter the ring...")
         embed.set_footer(text=f"Bet {credits_text(wager.stake)}")
-        await interaction.response.send_message(**tag(interaction.user), embed=embed)
+        await post_game(interaction, **tag(interaction.user), embed=embed)
 
         for line in rng.sample(ACTION, 2):
             await asyncio.sleep(1.2)
             embed.description = f"{header}\n\n{line.format(opp=opp)}"
-            await interaction.edit_original_response(embed=embed)
+            await edit_game(interaction, embed=embed)
         await asyncio.sleep(1.2)
 
         won = rng.random() < chance
@@ -115,7 +116,7 @@ class Cockfight(commands.Cog):
                  "won" if won else "died")
         embed.description = f"{header}\n\n{outcome}\n\n{result_line(wager.stake, payout, bal)}"
         embed.color = result_color(wager.stake, payout)
-        await interaction.edit_original_response(embed=embed)
+        await edit_game(interaction, embed=embed)
 
     @app_commands.command(name="chicken", description="Check on your (or someone else's) fighting chicken.")
     async def chicken(self, interaction: discord.Interaction, user: discord.Member | None = None):

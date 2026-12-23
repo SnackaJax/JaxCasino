@@ -22,7 +22,7 @@ from utils.checks import gambling_only
 from utils.economy import buy_limit_note, fmt, result_color, result_line, send_error, take_bet, tag
 from utils.rng import rng
 from utils.slot_image import SlotFrame, render, render_paylines
-from utils.views import BaseView
+from utils.views import BaseView, answer_edit, edit_game, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 log = logging.getLogger("jaxcasino.slots")
@@ -149,10 +149,10 @@ class SlotView(BaseView):
             self.set_busy(True)
 
             async def first(e, png, view):
-                await interaction.response.edit_message(embed=e, attachments=[slot_file(png)], view=view)
+                await answer_edit(interaction, embed=e, attachments=[slot_file(png)], view=view)
 
             async def edit(e, png, view):
-                await interaction.edit_original_response(embed=e, attachments=[slot_file(png)], view=view)
+                await edit_game(interaction, embed=e, attachments=[slot_file(png)], view=view)
 
             await self.cog.play(self.owner, wager, self, first, edit, self.mode)
         finally:
@@ -220,15 +220,15 @@ class Slots(commands.Cog):
             view.set_busy(True)
 
             async def first(e, png, v):
-                await interaction.response.send_message(**tag(interaction.user), embed=e, file=slot_file(png),
+                await post_game(interaction, **tag(interaction.user), embed=e, file=slot_file(png),
                                                         view=v)
                 try:
-                    view.message = await interaction.original_response()
+                    view.message = await game_message(interaction)
                 except discord.HTTPException:
                     pass  # the spin is on screen; only the timeout cleanup needs this
 
             async def edit(e, png, v):
-                await interaction.edit_original_response(embed=e, attachments=[slot_file(png)], view=v)
+                await edit_game(interaction, embed=e, attachments=[slot_file(png)], view=v)
 
             await self.play(interaction.user, wager, view, first, edit, mode)
         finally:

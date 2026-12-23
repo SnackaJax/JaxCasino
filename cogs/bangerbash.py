@@ -22,7 +22,7 @@ from utils import banger_image as I
 from utils.checks import gambling_only
 from utils.economy import buy_limit_note, fmt, result_color, result_line, send_error, take_bet, tag
 from utils.rng import rng
-from utils.views import BaseView
+from utils.views import BaseView, answer_edit, edit_game, game_message, post_game
 from utils.bignum import credits_text
 
 log = logging.getLogger("jaxcasino.bangerbash")
@@ -140,16 +140,16 @@ class Game:
                 if new:
                     # send_message rejects view=None (unlike the edit calls), so only pass a real view
                     extra = {"view": view} if view is not None else {}
-                    await interaction.response.send_message(**tag(self.user), embed=e, file=f, **extra)
+                    await post_game(interaction, **tag(self.user), embed=e, file=f, **extra)
                     try:
-                        self.message = await interaction.original_response()
+                        self.message = await game_message(interaction)
                     except discord.HTTPException:
                         pass
                 else:
-                    await interaction.response.edit_message(embed=e, attachments=[f], view=view)
+                    await answer_edit(interaction, embed=e, attachments=[f], view=view)
                     self.message = interaction.message
             else:
-                await interaction.edit_original_response(embed=e, attachments=[f], view=view)
+                await edit_game(interaction, embed=e, attachments=[f], view=view)
         self.send = send
 
     def bind_message(self) -> None:

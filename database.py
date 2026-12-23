@@ -231,6 +231,9 @@ class Database:
     def __init__(self, path: str):
         self.path = path
         self.conn: aiosqlite.Connection | None = None
+        # A second, read-only connection for the statistics (the admin panel, /stats, /serverstats). Those queries take
+        # seconds; on `conn` every bet would wait behind them. Never write through it. See _open_stats.
+        self.stats_conn: aiosqlite.Connection | None = None
         self.lock = asyncio.Lock()
         # Extensions that keep their own per-player state and must be cleared by an economy reset too. Each is an
         # object with:
@@ -255,6 +258,18 @@ class Database:
             await self._rebuild_balance_history()
         await self._migrate_money_log()
         await self.conn.executescript(STATS_VIEWS)
+        self.stats_conn = await self._open_stats()
+
+    async def _open_stats(self) -> aiosqlite.Connection:
+        """The connection the statistics read through. It sees everything `conn` has committed (WAL lets both work at the
+        same time). A database in memory can't be opened twice, so that one shares `conn`."""
+        if self.path == ":memory:":
+            return self.conn
+        conn = await aiosqlite.connect(self.path, factory=bignum.Connection)
+        conn.row_factory = bignum.money_row
+        await conn.executescript(STATS_VIEWS)      # temporary views: every connection needs its own
+        await conn.execute("PRAGMA query_only=ON")
+        return conn
 
     async def _migrate_big_money(self) -> None:
         """Databases made before credits could pass SQLite's 64-bit INTEGER limit: rebuilds every table with a money
@@ -425,6 +440,8 @@ class Database:
                  len(rows), len({(r[0], r[1]) for r in rows}))
 
     async def close(self) -> None:
+        if self.stats_conn and self.stats_conn is not self.conn:
+            await self.stats_conn.close()
         if self.conn:
             await self.conn.close()
 
@@ -1092,11 +1109,11 @@ class Database:
     async def balance_history(self, guild_id: int, user_id: int, since: float) -> tuple[int | None, list]:
         """The balance just before `since` (None if there's no earlier record) and every logged balance from
         `since` on, oldest first, as (ts, balance, delta, source) rows."""
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT balance FROM balance_log WHERE guild_id=? AND user_id=? AND ts < ?
                ORDER BY ts DESC, id DESC LIMIT 1""", (guild_id, user_id, since))
         before = await cur.fetchone()
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT ts, balance, delta, source FROM balance_log WHERE guild_id=? AND user_id=? AND ts >= ?
                ORDER BY ts, id""", (guild_id, user_id, since))
         return (before["balance"] if before else None), await cur.fetchall()
@@ -1107,7 +1124,7 @@ class Database:
         balance_log; players who have no logged balance at all (untouched since before it existed) are counted
         at their current balance the whole time. Thinned to about `buckets` time slots, keeping each slot's
         lowest and highest total so peaks and dips survive. With `until`, it stops there, and the line runs on to it."""
-        q = self.conn.execute
+        q = self.stats_conn.execute
         cur = await q("""SELECT user_id, balance FROM (
                              SELECT user_id, balance,
                                     ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY ts DESC, id DESC) AS rn
@@ -1148,34 +1165,34 @@ class Database:
         last stats reset."""
         since = max(since, await self.stats_reset_at(guild_id, user_id) or 0)
         args = (guild_id, user_id, since)
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT COALESCE(SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END),0) AS games,
                       COALESCE(SUM(CASE WHEN wagered>0 AND big_cmp(payout, wagered)>0 THEN 1 ELSE 0 END),0) AS wins,
                       COALESCE(SUM(wagered),0) AS wagered, COALESCE(SUM(payout),0) AS paid
                FROM game_log WHERE guild_id=? AND user_id=? AND ts>=?""", args)
         totals = dict(await cur.fetchone())
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays, SUM(wagered) AS wagered,
                       big_sub(SUM(payout), SUM(wagered)) AS net
                FROM game_log WHERE guild_id=? AND user_id=? AND ts>=? GROUP BY game""", args)
         per_game = [dict(r) for r in await cur.fetchall()]
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT game, wagered, payout, big_sub(payout, wagered) AS profit, ts FROM game_log
                WHERE guild_id=? AND user_id=? AND ts>=? AND big_cmp(payout, wagered) > 0
                ORDER BY big_key(big_sub(payout, wagered)) DESC LIMIT 1""", args)
         best = await cur.fetchone()
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT game, wagered, payout, big_sub(wagered, payout) AS loss, ts FROM game_log
                WHERE guild_id=? AND user_id=? AND ts>=? AND big_cmp(wagered, payout) > 0
                ORDER BY big_key(big_sub(wagered, payout)) DESC LIMIT 1""", args)
         worst = await cur.fetchone()
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT kind, COUNT(*) AS n,
                       COALESCE(SUM(CASE WHEN kind='pay' THEN big_neg(amount) ELSE amount END), 0) AS amount
                FROM money_log WHERE guild_id=? AND user_id=? AND ts>=? GROUP BY kind""", args)
         money = {r["kind"]: dict(r) for r in await cur.fetchall()}
         # Payments are logged under the sender; this player's incoming ones are found by recipient.
-        cur = await self.conn.execute(
+        cur = await self.stats_conn.execute(
             """SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS amount FROM money_log
                WHERE guild_id=? AND other_id=? AND kind='pay' AND ts>=?""", args)
         received = dict(await cur.fetchone())
@@ -1187,7 +1204,7 @@ class Database:
     async def server_stats(self, guild_id: int, since: float = 0, days: int = 14) -> dict:
         """Aggregates game_log / money_log for the server. `since` is a unix timestamp (0 = all time).
         `daily` always covers the last `days` days, whatever the period, for the per-day chart."""
-        q = self.conn.execute
+        q = self.stats_conn.execute
         args = (guild_id, since)
         played = "guild_id=? AND ts>=? AND wagered>0"  # lottery jackpots are logged as 0-wager payouts
 

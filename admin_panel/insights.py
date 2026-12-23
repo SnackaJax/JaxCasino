@@ -221,7 +221,7 @@ async def _wealth(db: Database, guild_id: int, since: float, b: Buckets) -> list
     unlogged = [r["balance"] for r in await _all(
         db, """SELECT balance FROM counted_users u WHERE guild_id=? AND NOT EXISTS
                    (SELECT 1 FROM counted_balance_log l WHERE l.guild_id=u.guild_id AND l.user_id=u.user_id)""", (guild_id,))]
-    cur = await db.conn.execute("SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? "
+    cur = await db.stats_conn.execute("SELECT ts, user_id, balance FROM counted_balance_log WHERE guild_id=? AND ts >= ? "
                                 "ORDER BY ts, id", (guild_id, since))
     out = []
     ends = b.starts[1:] + [time.time() + 1]

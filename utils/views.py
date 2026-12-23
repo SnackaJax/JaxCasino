@@ -9,7 +9,7 @@ import logging
 
 import discord
 
-from utils.economy import refund_unposted
+from utils.economy import UNPOSTED, refund_unposted
 
 log = logging.getLogger("jaxcasino.ui")
 
@@ -28,6 +28,63 @@ async def tell_user_it_failed(interaction: discord.Interaction) -> None:
             await interaction.response.send_message(msg, ephemeral=True)
     except discord.HTTPException:
         pass
+
+
+# ---------------------------------------------------------------- answering a command or button that came in too late
+# Discord drops a command or button press that isn't answered within 3 seconds ("Unknown interaction"). A bet has been
+# taken by then, so a chat game goes on without the interaction: through a normal message in the channel.
+TOO_LATE = 10062
+LATE_MESSAGE = "late_message"   # on interaction.extras: the message that stands in for the interaction's answer
+
+
+async def post_game(interaction: discord.Interaction, **kwargs) -> None:
+    """interaction.response.send_message for a game's message, or a normal message when it's too late to answer."""
+    try:
+        await interaction.response.send_message(**kwargs)
+        return
+    except discord.NotFound as e:
+        if e.code != TOO_LATE or interaction.channel is None:
+            raise
+    _rewind(kwargs)
+    interaction.extras[LATE_MESSAGE] = await interaction.channel.send(**kwargs)
+    interaction.extras.pop(UNPOSTED, None)   # the game is on screen: its bet must not be refunded any more
+    log.warning("Too late to answer %s; posted the game as a normal message", describe(interaction))
+
+
+async def game_message(interaction: discord.Interaction) -> discord.Message | discord.InteractionMessage:
+    """The message post_game posted."""
+    return interaction.extras.get(LATE_MESSAGE) or await interaction.original_response()
+
+
+async def answer_edit(interaction: discord.Interaction, **kwargs) -> None:
+    """interaction.response.edit_message for a game's button, or a direct edit when it's too late to answer."""
+    try:
+        await interaction.response.edit_message(**kwargs)
+        return
+    except discord.NotFound as e:
+        if e.code != TOO_LATE or interaction.message is None:
+            raise
+    _rewind(kwargs)
+    await interaction.message.edit(**kwargs)
+    interaction.extras[LATE_MESSAGE] = interaction.message
+    interaction.extras.pop(UNPOSTED, None)
+    log.warning("Too late to answer %s; edited the game's message directly", describe(interaction))
+
+
+async def edit_game(interaction: discord.Interaction, **kwargs) -> None:
+    """interaction.edit_original_response for a game's later updates, wherever its message was posted."""
+    late = interaction.extras.get(LATE_MESSAGE)
+    if late is not None:
+        await late.edit(**kwargs)
+    else:
+        await interaction.edit_original_response(**kwargs)
+
+
+def _rewind(kwargs: dict) -> None:
+    """The failed try has read the pictures already."""
+    for f in (kwargs.get("file"), *(kwargs.get("attachments") or ())):
+        if isinstance(f, discord.File):
+            f.reset()
 
 
 class BaseView(discord.ui.View):

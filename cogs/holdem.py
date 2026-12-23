@@ -23,7 +23,7 @@ from utils.cards import Card, show
 from utils.checks import gambling_only
 from utils.economy import BetError, Wager, fmt, parse_amount, result_color, result_line, send_error, tag, take_bet
 from utils.holdem_image import render
-from utils.views import OwnedView
+from utils.views import OwnedView, answer_edit, game_message, post_game
 
 log = logging.getLogger("jaxcasino.holdem")
 
@@ -133,7 +133,7 @@ class HoldemView(OwnedView):
     async def show(self, interaction: discord.Interaction) -> None:
         view = AgainView(self.user, self.ante, self.aa) if self.finished else self
         file = await asyncio.to_thread(self.picture)
-        await interaction.response.edit_message(embed=self.embed(), attachments=[file], view=view)
+        await answer_edit(interaction, embed=self.embed(), attachments=[file], view=view)
         view.message = interaction.message
 
     async def on_timeout(self) -> None:
@@ -237,8 +237,8 @@ async def start(interaction: discord.Interaction, ante_raw: str, aa_raw: str | N
             return False
     view = HoldemView(wager, interaction.user, ante, aa, double)
     file = await asyncio.to_thread(view.picture)
-    await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), file=file, view=view)
-    view.message = await interaction.original_response()
+    await post_game(interaction, **tag(interaction.user), embed=view.embed(), file=file, view=view)
+    view.message = await game_message(interaction)
     return True
 
 

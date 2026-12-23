@@ -12,7 +12,7 @@ import config
 from utils.checks import gambling_only
 from utils.crux import blocked_by_crux
 from utils.economy import Wager, fmt, fmt_mult, keep_bet, send_error, take_bet, tag
-from utils.views import BaseModal, BaseView
+from utils.views import BaseModal, BaseView, game_message, post_game
 from utils.rng import rng
 from utils.bignum import credits_text, mul_floor
 
@@ -200,8 +200,8 @@ class HorseRacing(commands.Cog):
             return
         race = Race(self, interaction.channel, interaction.user, betting_time)
         self.races[interaction.channel_id] = race
-        await interaction.response.send_message(**tag(interaction.user), embed=race.betting_embed(), view=race.view)
-        race.message = await interaction.original_response()
+        await post_game(interaction, **tag(interaction.user), embed=race.betting_embed(), view=race.view)
+        race.message = await game_message(interaction)
         race.task = asyncio.create_task(race.run())
 
 

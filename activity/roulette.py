@@ -40,7 +40,7 @@ from aiohttp import web
 import config
 from activity.blackjack import (CHAT_BURST, CHAT_GAP, CHAT_MAX, CHAT_WINDOW, EMOTES, PHRASES, QUICK_CHATS,
                                 Rejected, clean_chat, now_ms)
-from activity.fatal import fatal_text
+from activity.fatal import refuse
 from utils import bignum
 from utils import roulette_engine as E
 from utils.economy import Wager
@@ -574,7 +574,7 @@ class RouletteHub:
             hello = json.loads(first.data)
             session, guild_id, member, problem = await self.server.admit(hello, ws, self.game)
             if problem:
-                await ws.send_str(fatal_text(problem))
+                await refuse(ws, problem)
                 return ws
             room = await self.room(guild_id)
             uid = session.user_id

@@ -10,7 +10,7 @@ import config
 from utils.checks import gambling_only
 from utils.economy import Wager, fmt, fmt_mult, result_color, result_line, take_bet, tag
 from utils.rng import rng
-from utils.views import OwnedView
+from utils.views import OwnedView, answer_edit, game_message, post_game
 from utils.bignum import credits_text, mul_floor
 
 ROWS, COLS = 4, 5
@@ -109,14 +109,14 @@ class MinesView(OwnedView):
                                    f"🏆 You cleared the board at {fmt_mult(self.mult)}!")
                 else:
                     self.refresh()
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def cash_out(self, interaction: discord.Interaction) -> None:
         async with self.lock:
             if self.finished or not self.revealed:
                 return await interaction.response.defer()
             await self.end(mul_floor(self.wager.stake, self.mult), f"💰 Cashed out at {fmt_mult(self.mult)}!")
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await answer_edit(interaction, embed=self.embed(), view=self)
 
     async def on_timeout(self) -> None:
         async with self.lock:
@@ -149,8 +149,8 @@ class Mines(commands.Cog):
         if not wager:
             return
         view = MinesView(wager, interaction.user, mines)
-        await interaction.response.send_message(**tag(interaction.user), embed=view.embed(), view=view)
-        view.message = await interaction.original_response()
+        await post_game(interaction, **tag(interaction.user), embed=view.embed(), view=view)
+        view.message = await game_message(interaction)
 
 
 async def setup(bot):

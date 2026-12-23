@@ -15,12 +15,12 @@ CHART_DAYS = {"24h": 14, "7d": 14, "30d": 30, "all": 90}
 
 
 async def _all(db: Database, sql: str, params: tuple = ()) -> list[dict]:
-    cur = await db.conn.execute(sql, params)
+    cur = await db.stats_conn.execute(sql, params)
     return [dict(r) for r in await cur.fetchall()]
 
 
 async def _one(db: Database, sql: str, params: tuple = ()) -> dict:
-    cur = await db.conn.execute(sql, params)
+    cur = await db.stats_conn.execute(sql, params)
     row = await cur.fetchone()
     return dict(row) if row else {}
 

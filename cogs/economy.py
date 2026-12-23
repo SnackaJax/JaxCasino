@@ -1,5 +1,6 @@
 """Player economy: balance, daily reward, paying others, leaderboard, stats and help."""
 import math
+import re
 
 import discord
 from discord import app_commands
@@ -57,12 +58,13 @@ RANKS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8�
 
 
 def leaderboard_lines(rows) -> list[str]:
-    """One line per player: rank, balance in full and short ("9,234,324 - 9.23M"), player. The balance comes before the
+    """One line per player: rank, balance in full and short ("9,234,324 - 9.23 M"), player. The balance comes before the
     name and in fixed-width text, so the first digits line up whatever the names look like."""
     texts = []
     for r in rows:
         full, brief = credits_text(r["balance"]), short(r["balance"])
-        texts.append(full if full == brief else f"{full} - {brief}")   # below 1,000 both are the same
+        spaced = re.sub(r"(?<=\d)([A-Za-z]+)$", r" \1", brief)   # 256Qi -> 256 Qi (1.23e36 stays as it is)
+        texts.append(spaced if full == brief else f"{full} - {spaced}")   # below 1,000 both are the same
     width = max(map(len, texts), default=0)
     return [f"{RANKS[i]} `{text.ljust(width)}` <@{r['user_id']}>" for i, (r, text) in enumerate(zip(rows, texts))]
 

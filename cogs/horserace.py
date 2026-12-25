@@ -156,7 +156,7 @@ class BetModal(BaseModal):
         super().__init__(title=f"Bet on {HORSES[horse][1]}"[:45])
         self.race = race
         self.horse = horse
-        self.amount = discord.ui.TextInput(label="Bet amount", placeholder="Any amount, e.g. 1234 (or 2.5k, half, all)", max_length=20)
+        self.amount = discord.ui.TextInput(label="Bet amount", placeholder="Any amount, e.g. 1234 (or 2.5k, half, 1/4, all)", max_length=20)
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction):

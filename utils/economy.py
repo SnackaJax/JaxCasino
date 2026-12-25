@@ -1,6 +1,7 @@
 """Bet parsing, formatting and the Wager helper every game uses to take and pay out bets."""
 import logging
 import math
+import re
 
 import discord
 
@@ -31,21 +32,30 @@ class BetError(Exception):
 
 def parse_amount(raw: str, balance: int) -> int:
     """Parses '500', '1,000', '2.5k', '1m', '1.2b', '3.4t', bigger shortcuts ('5qa', '2qi', ... see
-    bignum.SUFFIXES), 'half' or 'all'. Exact at any size (no float in between)."""
+    bignum.SUFFIXES), 'half', 'quarter', a fraction of the balance ('1/4', '2/3') or 'all'. Exact at any size (no
+    float in between)."""
     s = str(raw).strip().lower().replace("_", "").replace(" ", "")
     if s in ("all", "max", "allin", "all-in"):
         return balance
     if s == "half":
         return balance // 2
-    value = parse_decimal(s)
+    if s == "quarter":
+        return balance // 4
     raw = str(raw).strip()
+    part = re.fullmatch(r"(\d{1,9})\s*/\s*(\d{1,9})", raw)     # on raw: without its spaces, "1 1/12" would be 11/12
+    if part:
+        top, bottom = int(part[1]), int(part[2])
+        if not 0 < top <= bottom:
+            raise BetError(f"`{raw}` isn't a part of your credits. Use a fraction like `1/4` or `2/3`.")
+        return balance * top // bottom
+    value = parse_decimal(s)
     if len(raw) > 50:        # it's repeated in the refusal, and Discord has a limit
         raw = raw[:50] + "…"
     if value is None:
         if s.startswith("-"):
             raise BetError("The amount must be a positive number.")
         raise BetError(f"`{raw}` is not a valid amount. Enter any whole number (like `1234`), "
-                       f"or a shortcut: `2.5k`, `1m`, `1.2b`, `3.4t`, `half`, `all`.")
+                       f"or a shortcut: `2.5k`, `1m`, `1.2b`, `3.4t`, `half`, `quarter`, `1/3`, `all`.")
     if value <= 0:
         raise BetError("The amount must be a positive number.")
     if value != value.to_integral_value():
@@ -133,8 +143,8 @@ class Wager:
 async def take_bet(interaction: discord.Interaction, raw: str, game: str, price: float = 1,
                    what: str = "") -> Wager | None:
     """Validates and takes a bet from the user. Sends an error and returns None if it fails.
-    price: a bonus buy costs this many times the bet (rounded up); `half` and `all` then mean the biggest bet the
-    player can buy it at. `what` names the buy in the error. The bet itself is kept as `wager.bet`."""
+    price: a bonus buy costs this many times the bet (rounded up); `half`, `1/4` and `all` then go by the biggest bet
+    the player can buy it at. `what` names the buy in the error. The bet itself is kept as `wager.bet`."""
     # "Deal again", "Spin again" and the like don't go through the checks of the commands themselves
     if await blocked_by_crux(interaction):
         return None
@@ -149,7 +159,7 @@ async def take_bet(interaction: discord.Interaction, raw: str, game: str, price:
         await send_panel(interaction)
         return None
     try:
-        # a buy's `half` and `all` are of the biggest bet it can be bought at (affordable, and BUY_MAX_BET at most)
+        # a buy's `half`, `1/4` and `all` are of the biggest bet it can be bought at (affordable, and BUY_MAX_BET at most)
         amount = parse_amount(raw, balance if price == 1 else
                               min(div_floor(balance, price), config.BUY_MAX_BET or balance))
     except BetError as e:

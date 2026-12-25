@@ -142,7 +142,7 @@ class Mines(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="mines", description="Reveal tiles without hitting a mine. Cash out any time.")
-    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all", mines="Number of mines (1-19, default 3)")
+    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all", mines="Number of mines (1-19, default 3)")
     @gambling_only()
     async def mines(self, interaction: discord.Interaction, bet: str,
                     mines: app_commands.Range[int, 1, TILES - 1] = 3):

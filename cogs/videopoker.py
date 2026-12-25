@@ -143,7 +143,7 @@ class VideoPoker(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="videopoker", description="Jacks or Better video poker.")
-    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all")
+    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all")
     @gambling_only()
     async def videopoker(self, interaction: discord.Interaction, bet: str):
         wager = await take_bet(interaction, bet, "videopoker")

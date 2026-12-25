@@ -28,7 +28,7 @@ from utils.bignum import credits_text
 log = logging.getLogger("jaxcasino.bangerbash")
 
 GAME = "bangerbash"
-BET_DESC = "Total bet for all 20 lines: any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
+BET_DESC = "Total bet for all 20 lines: any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all"
 REEL_STEP = 0.65
 DECISION_TIMEOUT = 120
 AFTER_TIMEOUT = 180

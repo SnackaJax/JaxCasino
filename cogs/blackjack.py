@@ -359,7 +359,7 @@ class Blackjack(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="blackjack", description="Play blackjack against the dealer.")
-    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all")
+    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all")
     @gambling_only()
     async def blackjack(self, interaction: discord.Interaction, bet: str):
         wager = await take_bet(interaction, bet, "blackjack")

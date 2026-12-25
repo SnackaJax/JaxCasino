@@ -159,7 +159,7 @@ It only listens on this machine (`127.0.0.1`; in Docker the port is published on
 
 Disconnects, mutes, deafens, timeouts and nickname changes are announced in the channel. **Random kicks are secret:** the purchase reply is visible only to the buyer, nothing is posted in the channel, and the Discord audit log entry gives no buyer, only the reason "Random kick". The buyer is told privately who got hit. If nobody is in voice when it fires, the buyer gets their credits back. If an action fails (missing permission, the target outranks the bot), nothing is charged. Mutes, deafens and random kicks survive a bot restart; a mute or deafen that runs out while its target is out of voice is lifted when they rejoin.
 
-Bets and payments accept any whole amount (`1234`, `1,234,567`), plus optional shortcuts: `2.5k`, `1m`, `half`, `all`.
+Bets and payments accept any whole amount (`1234`, `1,234,567`), plus optional shortcuts: `2.5k`, `1m`, `half`, `quarter`, any fraction of your balance (`1/4`, `2/3`), `all`.
 
 ### Games (gambling channels only)
 | Command | Game |

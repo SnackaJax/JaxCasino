@@ -144,7 +144,7 @@ class Crash(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="crash", description="Cash out before the multiplier crashes!")
-    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all",
+    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all",
                            auto_cashout="Optional: automatically cash out at this multiplier (e.g. 2.5)")
     @gambling_only()
     async def crash(self, interaction: discord.Interaction, bet: str,

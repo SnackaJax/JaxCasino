@@ -27,7 +27,7 @@ from utils.bignum import credits_text, mul_floor
 
 log = logging.getLogger("jaxcasino.slots")
 
-BET_DESC = "Total bet for all 20 lines: any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
+BET_DESC = "Total bet for all 20 lines: any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all"
 BUY_DESC = (f"Bonus buy: pay {E.BUY_PRICE:g}x your bet for a spin that is sure to land {E.BUY_COMETS} comets "
             f"({E.FREE_SPINS[E.BUY_COMETS]} free spins)")
 BUYS_OFF = "Bonus buys are switched off on this server."

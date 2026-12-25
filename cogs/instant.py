@@ -14,7 +14,7 @@ from utils.rng import rng
 from utils.bignum import credits_text, mul_floor
 from utils.views import post_game, show_result, try_edit
 
-BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
+BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all"
 
 # --------------------------------------------------------------- roulette
 RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}

@@ -18,7 +18,7 @@ from utils.views import post_game, show_result, try_edit
 
 log = logging.getLogger("jaxcasino.cockfight")
 
-BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all"
+BET_DESC = "Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all"
 
 OPPONENTS = ["Big Red", "Feathered Fury", "Sir Clucks-a-Lot", "The Colonel", "Beaky Blinders", "Drumstick Dan",
              "Nugget", "El Pollo Loco", "Cluck Norris", "Hen Solo", "Eggzecutioner", "Wingston Churchill"]

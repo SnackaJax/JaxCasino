@@ -56,15 +56,15 @@ def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Com
 RANKS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
 
-LEADERBOARD_WIDTH = 31     # characters of a balance in full that still fit on one line on a phone, next to the short form
+LEADERBOARD_WIDTH = 300    # characters of a balance in full: ten that long still fit in an embed (4,096)
 
 
 def leaderboard_lines(rows) -> list[str]:
-    """Two lines per player: rank and name, and below that their balance in full and short ("9,234,324 - 9.23 M"), so
-    neither wraps on a phone. A balance too long to fit in full is only shown short."""
+    """Two lines per player: rank and name, and below that their balance in full and short ("9,234,324 - 9.23 M").
+    Always every digit, so players can count their zeroes; only a balance of over 225 digits is just shown short."""
     out = []
     for i, r in enumerate(rows):
-        full, brief = credits_text(r["balance"]), short(r["balance"])
+        full, brief = f"{r['balance']:,}", short(r["balance"])      # not credits_text: that shortens from 31 digits
         text = re.sub(r"(?<=\d)([A-Za-z]+)$", r" \1", brief)   # 256Qi -> 256 Qi (1.23e36 stays as it is)
         if full != brief and len(full) <= LEADERBOARD_WIDTH:     # below 1,000 both are the same
             text = f"{full} - {text}"
@@ -116,7 +116,7 @@ class HelpView(BaseView):
             embed.description = (
                 f"New players start with {fmt(config.STARTING_BALANCE)}. "
                 f"Minimum bet is {fmt(config.MIN_BET)}. Bet any whole amount (like `1234`), "
-                f"or use a shortcut: `2.5k`, `1m`, `half`, `all`.\n"
+                f"or use a shortcut: `2.5k`, `1m`, `half`, `quarter`, `1/3`, `all`.\n"
                 f"Broke? `/restart` gives you {fmt(config.RESTART_AMOUNT)}.\n\n" + self.lines(HELP_HOME))
         elif key == "other":
             embed.title = "🧩 More commands"
@@ -183,7 +183,7 @@ class Economy(commands.Cog):
         await send_panel(interaction)
 
     @app_commands.command(name="pay", description="Send credits to another player.")
-    @app_commands.describe(user="Who to pay", amount="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all")
+    @app_commands.describe(user="Who to pay", amount="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all")
     async def pay(self, interaction: discord.Interaction, user: discord.Member, amount: str):
         if user.bot or user.id == interaction.user.id:
             await send_error(interaction, "You can't pay yourself or a bot.")

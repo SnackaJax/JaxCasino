@@ -151,7 +151,7 @@ class Tower(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="tower", description="Climb the tower by picking safe doors. Cash out any time.")
-    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, all", difficulty="How many doors and traps per floor")
+    @app_commands.describe(bet="Any amount (e.g. 1234) or a shortcut: 2.5k, 1m, half, 1/4, all", difficulty="How many doors and traps per floor")
     @app_commands.choices(difficulty=[
         app_commands.Choice(name="Easy — 4 doors, 1 trap", value="easy"),
         app_commands.Choice(name="Medium — 3 doors, 1 trap", value="medium"),

@@ -29,9 +29,13 @@ JS_SAFE = 2 ** 53 - 1
 _DIGITS = re.compile(r"-?\d+")
 
 # Short forms, smallest first. k/M/B/T as before; then quadrillion (Qa), quintillion (Qi), sextillion (Sx),
-# septillion (Sp), octillion (Oc), nonillion (No) and decillion (Dc). Beyond that, short() uses e-notation.
+# septillion (Sp), octillion (Oc), nonillion (No), decillion (Dc), undecillion (Ud), duodecillion (Dd), tredecillion
+# (Td), quattuordecillion (Qad), quindecillion (Qid), sexdecillion (Sxd), septendecillion (Spd), octodecillion (Ocd),
+# novemdecillion (Nod) and vigintillion (Vg). Beyond that, short() uses e-notation.
+# The same list is in activity/static/money.js and admin_panel/web/src/app/format.ts.
 SUFFIXES = [("k", 3), ("M", 6), ("B", 9), ("T", 12), ("Qa", 15), ("Qi", 18), ("Sx", 21), ("Sp", 24),
-            ("Oc", 27), ("No", 30), ("Dc", 33)]
+            ("Oc", 27), ("No", 30), ("Dc", 33), ("Ud", 36), ("Dd", 39), ("Td", 42), ("Qad", 45), ("Qid", 48),
+            ("Sxd", 51), ("Spd", 54), ("Ocd", 57), ("Nod", 60), ("Vg", 63)]
 _PARSE_SUFFIXES = {s.lower(): e for s, e in SUFFIXES}
 
 
@@ -342,13 +346,13 @@ def tagged_dumps(obj, **kwargs) -> str:
 
 # ------------------------------------------------------------------ text
 def short(n: int, digits: int = 2) -> str:
-    """2.5k, 9.08M, 1.2B, 3.4T, 5.6Qa, 2.1Qi ... up to Dc (1e33), then 1.23e36. Below 1,000 in full."""
+    """2.5k, 9.08M, 1.2B, 3.4T, 5.6Qa, 2.1Qi ... up to Vg (1e63), then 1.23e66. Below 1,000 in full."""
     n = int(n)
     sign, a = ("-" if n < 0 else ""), abs(n)
     if a < 1000:
         return f"{n:,}"
     exp = len(str(a)) - 1
-    if exp >= SUFFIXES[-1][1] + 3:   # 1e36 and up
+    if exp >= SUFFIXES[-1][1] + 3:   # 1e66 and up
         m = float(Fraction(a, 10 ** exp))
         return f"{sign}{f'{m:.{digits}f}'.rstrip('0').rstrip('.')}e{exp}"
     i = max(k for k, (_, e) in enumerate(SUFFIXES) if e <= exp)
@@ -365,7 +369,7 @@ AMOUNT_DIGITS = 30
 
 def credits_text(n) -> str:
     """An amount for Discord: in full with commas up to AMOUNT_DIGITS digits (999 octillion), short beyond that
-    (1.25No, 7.05e51). Discord caps a button label at 80 characters, an embed field at 1,024 and a message at 2,000,
+    (1.25No, 7.05Sxd). Discord caps a button label at 80 characters, an embed field at 1,024 and a message at 2,000,
     and balances have no upper limit, so the full digits can't always fit. Anything that isn't a whole number is
     written as f"{n:,}" would."""
     if isinstance(n, bool) or not isinstance(n, int):
@@ -389,7 +393,7 @@ def parse_decimal(s: str) -> Decimal | None:
             s = s.replace(",", ".")
         else:
             return None
-    m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)(?:e(\d{1,4}))?([a-z]{0,2})", s)
+    m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)(?:e(\d{1,4}))?([a-z]{0,3})", s)
     if not m or (m[3] and m[3] not in _PARSE_SUFFIXES):
         return None
     try:

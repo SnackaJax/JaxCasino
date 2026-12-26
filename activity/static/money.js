@@ -47,9 +47,14 @@ export function over(a, b) {
 }
 
 // Short forms past a trillion: quadrillion (Qa), quintillion (Qi), sextillion (Sx), septillion (Sp), octillion (Oc),
-// nonillion (No), decillion (Dc). Each page puts these in front of its own k/M/B/T list.
-export const BIG_UNITS = [[1e33, 'Dc'], [1e30, 'No'], [1e27, 'Oc'], [1e24, 'Sp'], [1e21, 'Sx'], [1e18, 'Qi'], [1e15, 'Qa']];
-/** 2.5k, 9.08M, 21.1Qi, 1.23e40: any amount in at most 3 digits and a unit (for the balance once it's 31 digits
+// nonillion (No), decillion (Dc), undecillion (Ud), duodecillion (Dd), tredecillion (Td), quattuordecillion (Qad),
+// quindecillion (Qid), sexdecillion (Sxd), septendecillion (Spd), octodecillion (Ocd), novemdecillion (Nod) and
+// vigintillion (Vg). Each page puts these in front of its own k/M/B/T list. Same list as utils/bignum.py.
+export const BIG_UNITS = [
+  [1e63, 'Vg'], [1e60, 'Nod'], [1e57, 'Ocd'], [1e54, 'Spd'], [1e51, 'Sxd'], [1e48, 'Qid'], [1e45, 'Qad'], [1e42, 'Td'],
+  [1e39, 'Dd'], [1e36, 'Ud'], [1e33, 'Dc'], [1e30, 'No'], [1e27, 'Oc'], [1e24, 'Sp'], [1e21, 'Sx'], [1e18, 'Qi'], [1e15, 'Qa'],
+];
+/** 2.5k, 9.08M, 21.1Qi, 453Ud, 1.23e70: any amount in at most 3 digits and a unit (for the balance once it's 31 digits
  * or more, where the full number no longer fits the header; the tooltip keeps it) */
 export function shortBig(v) {
   if (huge(v)) return huge(v);   // the digits, not the number: past 1e308 that's Infinity
@@ -59,9 +64,9 @@ export function shortBig(v) {
   }
   return fmt(v);
 }
-/** past 1e36 even the biggest unit runs out: 1.23e40 */
+/** past 1e66 even the biggest unit runs out: 1.23e70 (null below that) */
 export function huge(n) {
-  if (!(num(n) >= 1e36)) return null;
+  if (!(num(n) >= 1e66)) return null;
   if (Number.isFinite(num(n))) {
     const [m, e] = num(n).toExponential(2).split('e');
     return `${+m}e${+e}`;

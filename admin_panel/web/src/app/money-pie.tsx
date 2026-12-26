@@ -2,6 +2,7 @@ import * as React from "react"
 import { Cell, Label, Pie, PieChart } from "recharts"
 
 import type { Player } from "@/app/api"
+import { Amount } from "@/app/amount"
 import { compact, credits, displayName, pct } from "@/app/format"
 import { PlayerAvatar } from "@/app/player-avatar"
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
@@ -67,7 +68,7 @@ export function MoneyPie({ players, onPick }: { players: Player[]; onPick?: (p: 
                 <div className="bg-popover text-popover-foreground rounded-md border px-3 py-2 text-xs shadow-md">
                   <div className="font-medium">{s.label}</div>
                   <div className="text-muted-foreground tabular">
-                    {credits(s.value)} · {pct(s.value, total)}
+                    <Amount v={s.value} /> · {pct(s.value, total)}
                   </div>
                 </div>
               )
@@ -144,7 +145,7 @@ export function MoneyPie({ players, onPick }: { players: Player[]; onPick?: (p: 
                   <span className="size-[18px]" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{s.label}</span>
-                <span className="tabular text-right">{credits(s.value)}</span>
+                <span className="tabular text-right"><Amount v={s.value} /></span>
                 <span className="text-muted-foreground tabular w-12 text-right">{pct(s.value, total)}</span>
               </button>
             </li>

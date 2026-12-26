@@ -6,7 +6,8 @@ import { api, ApiError, type Player, type PlayerDetail } from "@/app/api"
 import { BalanceChart } from "@/app/balance-chart"
 import { PlayerDaily, PlayerHeatmap, PlayerHistory, PlayerMix, usePlayerInsights } from "@/app/player-insights"
 import { ResetStats } from "@/app/reset-stats"
-import { ago, compact, credits, duration, moneyName, pct, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { ago, compact, credits, duration, moneyName, pct, signed, signedUpTo999T } from "@/app/format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -53,8 +54,8 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
       <div className="flex items-end justify-between gap-3">
         <div>
           <div className="text-muted-foreground text-xs">Balance</div>
-          <div className="tabular text-3xl font-semibold">{credits(player.balance)}</div>
-          {player.in_play ? <div className="text-muted-foreground text-xs">+{credits(player.in_play)} in play</div> : null}
+          <div className="tabular text-3xl font-semibold"><Amount v={player.balance} /></div>
+          {player.in_play ? <div className="text-muted-foreground text-xs">+<Amount v={player.in_play} /> in play</div> : null}
         </div>
         <Button onClick={onEdit} size="sm">
           <PencilSimpleIcon data-icon="inline-start" /> Edit balance
@@ -91,7 +92,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
         />
         <Stat label="All-time wagered" value={compact(player.wagered_all_time ?? player.wagered)} title={`${credits(player.wagered_all_time ?? player.wagered)} wagered ever, also before a stats reset`} />
         <Stat label="Paid back" value={compact(player.won)} />
-        <Stat label="Net" value={signed(player.net)} tone={player.net > 0 ? "good" : player.net < 0 ? "bad" : undefined} />
+        <Stat label="Net" title={signed(player.net)} value={signedUpTo999T(player.net)} tone={player.net > 0 ? "good" : player.net < 0 ? "bad" : undefined} />
         <Stat label="Best win" value={compact(player.biggest_win)} />
         <Stat
           label="Time played"
@@ -116,7 +117,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
                   {kind === "received" ? "Payments received" : moneyName(kind)}{" "}
                   <span className="text-muted-foreground">({m.n}×)</span>
                 </span>
-                <span className="tabular">{signed(m.amount)}</span>
+                <span className="tabular"><Amount v={m.amount} sign /></span>
               </li>
             ))}
           </ul>
@@ -131,7 +132,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
               <li key={e.id} className="text-xs">
                 <div className="flex justify-between gap-2">
                   <span className="tabular">
-                    {credits(e.before)} → {credits(e.after)}
+                    <Amount v={e.before} /> → <Amount v={e.after} />
                   </span>
                   <span className="text-muted-foreground">{ago(e.ts)}</span>
                 </div>

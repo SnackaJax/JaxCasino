@@ -7,7 +7,7 @@ import { signIn, retryAfterExpiredSession, go, onBack } from './auth.js';
 import { sfx, unlock, isMuted, setMuted, decodeAudio, playBuffer } from './poker-sound.js';
 import { say, hush, voiceOn, setVoiceOn, voiceAvailable, linkMute, speakName, speakAmount, useServerVoice,
   configure } from './dealer-voice.js';
-import { fmt, num, BIG_UNITS, huge } from './money.js';
+import { fmt, num, BIG_UNITS, huge, stepTable } from './money.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -202,9 +202,8 @@ function setupForm() {
   $('seatPick').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     seatsWanted = Number(b.dataset.n); sfx.click(); renderForm();
   }));
-  const step = (d) => {
-    const list = tiers();
-    minBet = list[clamp(list.indexOf(minBet) + d, 0, list.length - 1)]; sfx.click(); renderForm();
+  const step = (d) => {   // 3: a hand you call costs three times the ante
+    minBet = stepTable(tiers(), minBet, d, balance, 3); sfx.click(); renderForm();
   };
   $('minUp').addEventListener('click', () => step(1));
   $('minDown').addEventListener('click', () => step(-1));

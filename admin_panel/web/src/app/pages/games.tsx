@@ -6,7 +6,7 @@ import { ArrowClockwiseIcon } from "@phosphor-icons/react"
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts"
 
 import { api, type GamesPage as GamesData, type GameStats, type Guild, type People, type Period } from "@/app/api"
-import { ago, compact, credits, gameColor, gameName, pct, signed, signedCompact } from "@/app/format"
+import { ago, compact, credits, gameColor, gameName, pct, signed, signedCompact, creditsUpTo999T, signedUpTo999T } from "@/app/format"
 import { DEFAULT_PERIOD, Empty, PeriodToggle, share, slotTick, slotTitle, times, Tip, TipRow, Who } from "@/app/stats-kit"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -135,7 +135,7 @@ function GameCard({ g, bucket, people }: { g: GameStats; bucket: "hour" | "day";
                 : undefined
             }
           />
-          <Stat label="House" value={signed(house)} tone={house >= 0 ? "good" : "bad"} />
+          <Stat label="House" value={signedUpTo999T(house)} tone={house >= 0 ? "good" : "bad"} />
           <Stat label="Pays something" value={pct(g.hits, g.plays, 0)} hint={`wins ${pct(g.wins, g.plays, 0)} of rounds`} title="Rounds that paid anything back / paid more than the bet" />
           <Stat label="Average pay" value={times(g.avg_multiplier)} hint="when it pays" />
           <Stat label="Biggest pay" value={times(g.max_multiplier)} />
@@ -169,7 +169,7 @@ function GameCard({ g, bucket, people }: { g: GameStats; bucket: "hour" | "day";
                   return (
                     <Tip title={slotTitle(r.t, bucket)}>
                       <TipRow color="var(--chart-other)" label="Plays" value={credits(r.plays)} />
-                      <TipRow label="Wagered" value={credits(r.wagered)} />
+                      <TipRow label="Wagered" value={creditsUpTo999T(r.wagered)} />
                       <TipRow label={`Payback this ${bucket}`} value={r.slot == null ? "—" : `${r.slot.toFixed(1)}%`} />
                       <TipRow color="var(--chart-1)" label="Payback so far" value={r.payback == null ? "—" : `${r.payback.toFixed(1)}%`} />
                       {exp != null ? <TipRow color="var(--warning)" label="Expected" value={share(exp, 1)} /> : null}

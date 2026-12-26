@@ -5,7 +5,8 @@ import type { ColumnDef } from "@tanstack/react-table"
 
 import { api, type Guild, type Player } from "@/app/api"
 import { EditBalanceDialog, type EditTarget } from "@/app/edit-balance"
-import { ago, compact, credits, displayName, duration, gameColor, gameName, pct, resizable, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { ago, compact, credits, displayName, duration, gameColor, gameName, pct, resizable } from "@/app/format"
 import { PlayerAvatar } from "@/app/player-avatar"
 import { PlayerSheet } from "@/app/player-sheet"
 import { DataTableFilterCommand } from "@/components/data-table/data-table-filter-command"
@@ -202,7 +203,7 @@ const tableSchema = createTableSchema({
     .display("custom", {
       cell: (v: unknown): React.JSX.Element => {
         const n = v as number
-        return <span className={cn("tabular", n > 0 && "text-success", n < 0 && "text-error")}>{signed(n)}</span>
+        return <span className={cn("tabular", n > 0 && "text-success", n < 0 && "text-error")}><Amount v={n} sign /></span>
       },
     })
     .filterable("slider", { min: 0, max: 1000 })
@@ -312,7 +313,7 @@ function BalanceCell({ row }: { row: PlayerRow }) {
   const edit = React.useContext(EditContext)
   return (
     <span className="group/bal flex items-center justify-between gap-2">
-      <span className="tabular font-medium">{credits(row.balance)}</span>
+      <span className="tabular font-medium"><Amount v={row.balance} /></span>
       <Button
         variant="ghost"
         size="icon-xs"
@@ -395,7 +396,7 @@ function PlayerCard({ row }: { row: PlayerRow }) {
       <span className="flex shrink-0 flex-col items-end gap-0.5">
         <span className="tabular text-sm font-semibold">{compact(row.balance)}</span>
         <span className={cn("tabular text-[11px]", row.net > 0 && "text-success", row.net < 0 && "text-error")}>
-          {signed(row.net)}
+          <Amount v={row.net} sign />
         </span>
       </span>
     </div>

@@ -49,6 +49,8 @@ export const toBig = (n: number): bigint => {
 export const creditsBig = (b: bigint) => whole.format(b)
 export const signedBig = (b: bigint) => (b > 0 ? `+${whole.format(b)}` : b < 0 ? `−${whole.format(-b)}` : "0")
 export const signed = (n: number) => (n > 0 ? `+${credits(n)}` : n < 0 ? `−${credits(-n)}` : "0")
+/** signed(), short from 999 trillion on */
+export const signedUpTo999T = (n: number) => (n > 0 ? `+${creditsUpTo999T(n)}` : n < 0 ? `−${creditsUpTo999T(-n)}` : "0")
 /** +1.2M / −340K: a signed amount, short */
 export const signedCompact = (n: number) => (n > 0 ? `+${compact(n)}` : n < 0 ? `−${compact(-n)}` : "0")
 export const pct = (part: number, whole: number, digits = 1) =>

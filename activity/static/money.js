@@ -77,6 +77,19 @@ export function huge(n) {
   return `${+`${d[0]}.${d.slice(1, 3)}`}e${d.length - 1}`;
 }
 
+/** The next table size (d: 1 up, -1 down) in the "open a table" form, among those the player can open. It goes round:
+ * down from the lowest is the highest they can afford (their balance covers `rounds` times it), up from the highest is
+ * the lowest. */
+export function stepTable(list, now, d, balance, rounds = 1) {
+  const open = list.filter((v) => v <= num(balance));
+  if (!open.length) return list[0];
+  const top = open.filter((v) => v * rounds <= num(balance)).pop() ?? open[0];
+  const i = open.indexOf(now);
+  if (i < 0) return d < 0 ? top : open[0];   // the balance dropped below the one picked
+  if (d < 0) return i ? open[i - 1] : top;
+  return open[i + 1] ?? open[0];
+}
+
 /** Why a broke player can't restart yet, from the server's "restart" answer (offset: how far this clock runs behind). */
 export function restartNote(m, offset = 0) {
   const at = new Date(m.until - offset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

@@ -5,7 +5,8 @@ import { useQuery } from "@tanstack/react-query"
 import { Bar, BarChart, Cell, Pie, PieChart, ReferenceLine, XAxis, YAxis } from "recharts"
 
 import { api, type PlayerInsights } from "@/app/api"
-import { ago, compact, credits, gameColor, gameName, pct, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { ago, compact, credits, gameColor, gameName, pct, creditsUpTo999T, signedUpTo999T } from "@/app/format"
 import { Heatmap, share, Tip, TipRow, Who } from "@/app/stats-kit"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -39,7 +40,7 @@ export function PlayerDaily({ d }: { d?: PlayerInsights }) {
       title="Net result per day"
       aside={
         <>
-          30 days: <span className={cn("tabular", total >= 0 ? "text-success" : "text-error")}>{signed(total)}</span>
+          30 days: <span className={cn("tabular", total >= 0 ? "text-success" : "text-error")}><Amount v={total} sign /></span>
         </>
       }
     >
@@ -64,8 +65,8 @@ export function PlayerDaily({ d }: { d?: PlayerInsights }) {
                 return (
                   <Tip title={new Date(r.day + "T12:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}>
                     <TipRow label="Games" value={credits(r.games)} />
-                    <TipRow label="Wagered" value={credits(r.wagered)} />
-                    <TipRow color={r.net >= 0 ? "var(--success)" : "var(--error)"} label="Net" value={signed(r.net)} />
+                    <TipRow label="Wagered" value={creditsUpTo999T(r.wagered)} />
+                    <TipRow color={r.net >= 0 ? "var(--success)" : "var(--error)"} label="Net" value={signedUpTo999T(r.net)} />
                   </Tip>
                 )
               }}

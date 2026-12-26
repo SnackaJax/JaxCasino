@@ -4,7 +4,8 @@ import { Area, AreaChart, CartesianGrid, ReferenceArea, XAxis, YAxis } from "rec
 
 import { api, type BalanceWindow } from "@/app/api"
 import { useDragZoom, ZOOM_HINT } from "@/app/drag-zoom"
-import { compact, credits } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { compact } from "@/app/format"
 import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
@@ -148,7 +149,7 @@ export function BalanceChart({ guildId, playerId }: { guildId: string; playerId:
                   return (
                     <div className="bg-popover rounded-md border px-2 py-1.5 text-xs shadow-md">
                       <div className="text-muted-foreground">{new Date(p.ts).toLocaleString()}</div>
-                      <div className="tabular font-medium">{credits(p.balance)}</div>
+                      <div className="tabular font-medium"><Amount v={p.balance} /></div>
                     </div>
                   )
                 }}

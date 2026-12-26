@@ -6,6 +6,7 @@
 //    no voice, or a line from the server doesn't arrive.
 // It can be switched off on its own (the 🗣 button), and the sound mute switch silences it too.
 import { decodeAudio as bjDecode, playBuffer as bjPlay } from './blackjack-sound.js';
+import { BIG_UNITS, huge, num } from './money.js';
 
 let KEY = 'blackjack-voice';
 // where the server's lines are decoded and played: the blackjack sound output unless configure() says otherwise
@@ -151,11 +152,24 @@ export function speakName(name) {
   const clean = String(name || '').replace(/[^\p{L}\p{N}' .-]/gu, ' ').replace(/\s+/g, ' ').trim();
   return clean.split(' ').slice(0, 3).join(' ') || 'player';
 }
-// amounts as words the voice reads well: 1,250 / 2.5 million / 1.25 billion
-export function speakAmount(n) {
-  if (n >= 1e9) return `${+(n / 1e9).toFixed(n >= 1e10 ? 1 : 2)} billion`;
-  if (n >= 1e6) return `${+(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)} million`;
-  return Math.round(n).toLocaleString('en-US');
+// the short names on screen (453Ud) as the words they stand for; same list as SUFFIX_NAMES in utils/bignum.py
+const UNIT_WORDS = {
+  Qa: 'quadrillion', Qi: 'quintillion', Sx: 'sextillion', Sp: 'septillion', Oc: 'octillion', No: 'nonillion',
+  Dc: 'decillion', Ud: 'undecillion', Dd: 'duodecillion', Td: 'tredecillion', Qad: 'quattuordecillion',
+  Qid: 'quindecillion', Sxd: 'sexdecillion', Spd: 'septendecillion', Ocd: 'octodecillion', Nod: 'novemdecillion',
+  Vg: 'vigintillion',
+};
+const SPOKEN_UNITS = [...BIG_UNITS.map(([d, u]) => [d, UNIT_WORDS[u]]), [1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million']];
+// amounts as words the voice reads well, with at most 2 decimals: 1,250 / 2.5 million / 45.25 billion / 453 undecillion
+export function speakAmount(v) {
+  const big = huge(v);   // past the last name: 1.23e70
+  if (big) return big.replace('e', ' times ten to the power of ');
+  const n = Math.round(num(v));
+  const i = SPOKEN_UNITS.findIndex(([d]) => n >= d);
+  if (i < 0) return n.toLocaleString('en-US');
+  const t = +(n / SPOKEN_UNITS[i][0]).toFixed(2);
+  if (t >= 1000 && i > 0) return `1 ${SPOKEN_UNITS[i - 1][1]}`;   // 999,999,999 is 1 billion, not 1000 million
+  return `${t} ${SPOKEN_UNITS[i][1]}`;
 }
 export function list(items) {
   if (items.length <= 1) return items.join('');

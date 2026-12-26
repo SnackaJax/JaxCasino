@@ -16,7 +16,8 @@ import {
 } from "recharts"
 
 import { api, type Guild, type Insights, type People, type Period, type PlayerTotal, type Round } from "@/app/api"
-import { ago, compact, credits, gameColor, gameName, moneyName, pct, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { ago, compact, credits, gameColor, gameName, moneyName, pct, creditsUpTo999T, signedUpTo999T } from "@/app/format"
 import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { Empty, Heatmap, share, slotTick, slotTitle, times, Tip, TipRow, Who } from "@/app/stats-kit"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -149,7 +150,7 @@ function HouseChart({ d }: { d: Insights }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs">
           <span className="text-muted-foreground">Total: </span>
-          <span className={cn("tabular font-medium", sum >= 0 ? "text-success" : "text-error")}>{signed(sum)}</span>
+          <span className={cn("tabular font-medium", sum >= 0 ? "text-success" : "text-error")}><Amount v={sum} sign /></span>
         </div>
         <ToggleGroup type="single" size="sm" variant="outline" value={split ? "game" : "total"} onValueChange={(v) => v && setSplit(v === "game")}>
           <ToggleGroupItem value="total" className="h-6 px-2 text-[11px]">Total</ToggleGroupItem>
@@ -171,14 +172,14 @@ function HouseChart({ d }: { d: Insights }) {
               const parts = split ? games.filter((g) => r[`g_${g}`]).sort((a, b) => Math.abs(r[`g_${b}`]) - Math.abs(r[`g_${a}`])).slice(0, 8) : []
               return (
                 <Tip title={slotTitle(r.t, d.bucket)}>
-                  <TipRow label="Wagered" value={credits(r.wagered)} />
-                  <TipRow label="Paid back" value={credits(r.paid)} />
-                  <TipRow color={r.house >= 0 ? "var(--success)" : "var(--error)"} label="House" value={signed(r.house)} />
+                  <TipRow label="Wagered" value={creditsUpTo999T(r.wagered)} />
+                  <TipRow label="Paid back" value={creditsUpTo999T(r.paid)} />
+                  <TipRow color={r.house >= 0 ? "var(--success)" : "var(--error)"} label="House" value={signedUpTo999T(r.house)} />
                   {parts.map((g) => (
-                    <TipRow key={g} color={gameColor(g)} label={gameName(g)} value={signed(r[`g_${g}`])} />
+                    <TipRow key={g} color={gameColor(g)} label={gameName(g)} value={signedUpTo999T(r[`g_${g}`])} />
                   ))}
                   <div className="border-t pt-1" />
-                  <TipRow label="Running total" value={signed(r.total)} />
+                  <TipRow label="Running total" value={signedUpTo999T(r.total)} />
                 </Tip>
               )
             }}
@@ -237,10 +238,10 @@ function FlowChart({ flow }: { flow: Insights["flow"] }) {
               return (
                 <Tip title={r.name}>
                   {r.total ? (
-                    <TipRow label="Credits held" value={credits(r.amount)} />
+                    <TipRow label="Credits held" value={creditsUpTo999T(r.amount)} />
                   ) : (
                     <>
-                      <TipRow color={r.amount >= 0 ? "var(--success)" : "var(--error)"} label={r.amount >= 0 ? "Added" : "Removed"} value={signed(r.amount)} />
+                      <TipRow color={r.amount >= 0 ? "var(--success)" : "var(--error)"} label={r.amount >= 0 ? "Added" : "Removed"} value={signedUpTo999T(r.amount)} />
                       {r.n ? <TipRow label="Times" value={credits(r.n)} /> : null}
                       {r.kind === "games" ? <p className="text-muted-foreground max-w-56">What players won from games minus what they bet.</p> : null}
                       {r.kind === "other" ? <p className="text-muted-foreground max-w-56">Bets still on the table and anything the history doesn't cover.</p> : null}
@@ -262,7 +263,7 @@ function FlowChart({ flow }: { flow: Insights["flow"] }) {
         {data.slice(1, -1).map((r) => (
           <div key={r.name} className="flex justify-between gap-2">
             <span className="text-muted-foreground truncate">{r.name}</span>
-            <span className={cn("tabular", r.amount >= 0 ? "text-success" : "text-error")}>{signed(r.amount)}</span>
+            <span className={cn("tabular", r.amount >= 0 ? "text-success" : "text-error")}><Amount v={r.amount} sign /></span>
           </div>
         ))}
       </div>
@@ -356,7 +357,7 @@ function BrokeCard({ d }: { d: Insights }) {
               return (
                 <Tip title={slotTitle(r.t, d.bucket)}>
                   <TipRow color="var(--error)" label="Restarts" value={r.restarts} />
-                  <TipRow label="Credits handed out" value={credits(r.credits)} />
+                  <TipRow label="Credits handed out" value={creditsUpTo999T(r.credits)} />
                 </Tip>
               )
             }}
@@ -532,7 +533,7 @@ export function RoundList({ rows, people, show }: { rows: Round[]; people: Peopl
               {show === "multiplier" ? `${compact(r.wagered)} → ${compact(r.payout)}` : `bet ${compact(r.wagered)} · ${times(r.payout / r.wagered)}`}
             </span>
             <span className={cn("tabular text-right font-medium", net >= 0 ? "text-success" : "text-error")}>
-              {show === "multiplier" ? times(r.payout / r.wagered) : signed(net)}
+              {show === "multiplier" ? times(r.payout / r.wagered) : <Amount v={net} sign />}
             </span>
           </li>
         )
@@ -554,7 +555,7 @@ function PlayerList({ rows, people, luck, note }: { rows: PlayerTotal[]; people:
             <span className="text-muted-foreground tabular hidden text-right sm:block">{credits(r.games)} games</span>
             <span className="text-muted-foreground tabular hidden text-right sm:block">{compact(r.wagered)} bet</span>
             <span className={cn("tabular text-right font-medium", luck ? "" : r.net >= 0 ? "text-success" : "text-error")}>
-              {luck ? pct(r.paid, r.wagered) : signed(r.net)}
+              {luck ? pct(r.paid, r.wagered) : <Amount v={r.net} sign />}
             </span>
           </li>
         ))}

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { api, type Edit, type Guild } from "@/app/api"
-import { credits, dateTime, displayName, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { dateTime, displayName } from "@/app/format"
 import { PlayerAvatar } from "@/app/player-avatar"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -62,13 +63,13 @@ export function EditsPage({ guild }: { guild: Guild }) {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          {ACTION_LABEL[e.action]} {credits(e.amount)}
+                          {ACTION_LABEL[e.action]} <Amount v={e.amount} />
                         </Badge>
                       </TableCell>
-                      <TableCell className="tabular text-right">{credits(e.before)}</TableCell>
-                      <TableCell className="tabular text-right">{credits(e.after)}</TableCell>
+                      <TableCell className="tabular text-right"><Amount v={e.before} /></TableCell>
+                      <TableCell className="tabular text-right"><Amount v={e.after} /></TableCell>
                       <TableCell className={cn("tabular text-right", e.after > e.before ? "text-success" : "text-error")}>
-                        {signed(e.after - e.before)}
+                        <Amount v={e.after - e.before} sign />
                       </TableCell>
                       <TableCell className="text-muted-foreground max-w-72 truncate pr-6" title={e.note ?? undefined}>
                         {e.note ?? "—"}

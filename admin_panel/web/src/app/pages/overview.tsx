@@ -6,7 +6,8 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, ReferenceArea, XAxis, YA
 import { api, type BalanceWindow, type Guild, type Overview, type Period, type Player } from "@/app/api"
 import { useDragZoom, ZOOM_HINT } from "@/app/drag-zoom"
 import { EditBalanceDialog, type EditTarget } from "@/app/edit-balance"
-import { ago, compact, credits, displayName, gameColor, gameName, moneyName, pct, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { ago, compact, credits, displayName, gameColor, gameName, moneyName, pct, creditsUpTo999T, signedUpTo999T } from "@/app/format"
 import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
 import { MoneyPie } from "@/app/money-pie"
 import { OverviewExtras } from "@/app/overview-extras"
@@ -68,7 +69,7 @@ export function OverviewPage({ guild }: { guild: Guild }) {
         {overview.isError ? <p className="text-destructive text-sm">{String(overview.error.message)}</p> : null}
 
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-          <Kpi label="Credits held" value={o && compact(o.kpis.held)} hint={o && `${credits(o.kpis.in_play)} in play right now`} />
+          <Kpi label="Credits held" value={o && compact(o.kpis.held)} hint={o && `${creditsUpTo999T(o.kpis.in_play)} in play right now`} />
           <Kpi
             label="Players"
             value={o && credits(o.kpis.accounts)}
@@ -78,14 +79,14 @@ export function OverviewPage({ guild }: { guild: Guild }) {
           <Kpi label="Wagered" value={o && compact(o.kpis.wagered)} hint={o && `${compact(o.kpis.paid)} paid back`} />
           <Kpi
             label="House result"
-            value={o && signed(o.kpis.wagered - o.kpis.paid)}
+            value={o && <Amount v={o.kpis.wagered - o.kpis.paid} sign />}
             tone={o ? (o.kpis.wagered - o.kpis.paid >= 0 ? "good" : "bad") : undefined}
             hint={o && `payback ${pct(o.kpis.paid, o.kpis.wagered)}`}
           />
           <Kpi
             label="Balance edits"
             value={o && credits(o.kpis.edits)}
-            hint={o && `${signed(o.kpis.edits_net)} credits net`}
+            hint={o && `${signedUpTo999T(o.kpis.edits_net)} credits net`}
           />
         </section>
 
@@ -166,7 +167,7 @@ export function OverviewPage({ guild }: { guild: Guild }) {
                           {e.note ? <span className="text-muted-foreground"> · {e.note}</span> : null}
                         </span>
                         <span className={cn("tabular", e.after > e.before ? "text-success" : "text-error")}>
-                          {signed(e.after - e.before)}
+                          <Amount v={e.after - e.before} sign />
                         </span>
                         <span className="text-muted-foreground w-16 text-right">{ago(e.ts)}</span>
                       </li>
@@ -285,7 +286,7 @@ function CirculationChart({ guildId, points }: { guildId: string; points: [numbe
                 return (
                   <div className="bg-popover rounded-md border px-3 py-2 text-xs shadow-md">
                     <div className="text-muted-foreground">{new Date(p.ts).toLocaleString()}</div>
-                    <div className="tabular font-medium">{credits(p.total)} credits</div>
+                    <div className="tabular font-medium"><Amount v={p.total} /> credits</div>
                   </div>
                 )
               }}
@@ -350,8 +351,8 @@ function DailyChart({ daily }: { daily: Overview["daily"] }) {
                 <Row color="var(--error)" label="Lost" value={credits(d.lost)} />
                 <div className="border-t pt-1" />
                 <Row label="Games" value={credits(games)} />
-                <Row label="Wagered" value={credits(d.wagered)} />
-                <Row label="House" value={signed(d.wagered - d.paid)} />
+                <Row label="Wagered" value={creditsUpTo999T(d.wagered)} />
+                <Row label="House" value={signedUpTo999T(d.wagered - d.paid)} />
               </div>
             )
           }}
@@ -419,7 +420,7 @@ function GamesTable({ games, log }: { games: Overview["games"]; log: boolean }) 
               </TableCell>
               <TableCell className="tabular text-right">{pct(g.paid, g.wagered)}</TableCell>
               <TableCell className={cn("tabular pr-6 text-right", house >= 0 ? "text-success" : "text-error")}>
-                {signed(house)}
+                <Amount v={house} sign />
               </TableCell>
             </TableRow>
           )
@@ -451,12 +452,12 @@ function MoneyTable({ money }: { money: Overview["money"] }) {
             {m.kind === "pay" ? (
               // a payment moves credits between players: nothing enters or leaves the economy
               <TableCell colSpan={2} className="tabular text-muted-foreground pr-6 text-right">
-                {credits(m.added)} moved between players
+                <Amount v={m.added} /> moved between players
               </TableCell>
             ) : (
               <>
-                <TableCell className="tabular text-success text-right">{m.added ? `+${credits(m.added)}` : "—"}</TableCell>
-                <TableCell className="tabular text-error pr-6 text-right">{m.removed ? `−${credits(m.removed)}` : "—"}</TableCell>
+                <TableCell className="tabular text-success text-right">{m.added ? `+${creditsUpTo999T(m.added)}` : "—"}</TableCell>
+                <TableCell className="tabular text-error pr-6 text-right">{m.removed ? `−${creditsUpTo999T(m.removed)}` : "—"}</TableCell>
               </>
             )}
           </TableRow>

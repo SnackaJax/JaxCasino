@@ -4,7 +4,8 @@ import { BroadcastIcon } from "@phosphor-icons/react"
 import type { ColumnDef } from "@tanstack/react-table"
 
 import { api, type ActivityPage as Page, type ActivityRow, type Guild, type Person } from "@/app/api"
-import { GAME_NAMES, MONEY_NAMES, credits, creditsUpTo999T, dateTime, displayName, gameName, moneyName, resizable, signed } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { GAME_NAMES, MONEY_NAMES, credits, dateTime, displayName, gameName, moneyName, resizable } from "@/app/format"
 import { PlayerAvatar } from "@/app/player-avatar"
 import { TimelineChart, type TimelineChartSeries } from "@/components/data-table/data-table-chart/timeline-chart"
 import { DataTableFilterCommand } from "@/components/data-table/data-table-filter-command"
@@ -127,7 +128,7 @@ const tableSchema = createTableSchema({
   bet: col
     .number()
     .label("Bet")
-    .display("custom", { cell: (v: unknown) => ((v as number) ? <span className="tabular">{credits(v as number)}</span> : <span className="text-muted-foreground">—</span>) })
+    .display("custom", { cell: (v: unknown) => ((v as number) ? <span className="tabular"><Amount v={v as number} /></span> : <span className="text-muted-foreground">—</span>) })
     .filterable("slider", { min: 0, max: 1000 })
     .sortable(false)
     .size(100),
@@ -136,7 +137,7 @@ const tableSchema = createTableSchema({
     .label("Paid")
     .display("custom", {
       cell: (v: unknown, row: unknown) =>
-        (row as Row).bet ? <span className="tabular">{credits(v as number)}</span> : <span className="text-muted-foreground">—</span>,
+        (row as Row).bet ? <span className="tabular"><Amount v={v as number} /></span> : <span className="text-muted-foreground">—</span>,
     })
     .notFilterable()
     .sortable(false)
@@ -147,7 +148,7 @@ const tableSchema = createTableSchema({
     .display("custom", {
       cell: (v: unknown) => {
         const n = v as number
-        return <span className={cn("tabular", n > 0 && "text-success", n < 0 && "text-error")}>{signed(n)}</span>
+        return <span className={cn("tabular", n > 0 && "text-success", n < 0 && "text-error")}><Amount v={n} sign /></span>
       },
     })
     .filterable("slider", { min: 0, max: 1000 })
@@ -162,7 +163,7 @@ const tableSchema = createTableSchema({
           <span className="text-muted-foreground">—</span>
         ) : (
           <span className="tabular" title={credits(v as number)}>
-            {creditsUpTo999T(v as number)}
+            <Amount v={v as number} />
           </span>
         ),
     })
@@ -192,11 +193,11 @@ function ActivityCard({ row }: { row: Row }) {
       </span>
       <span className="flex shrink-0 flex-col items-end gap-0.5">
         <span className={cn("tabular text-sm font-medium", row.change > 0 && "text-success", row.change < 0 && "text-error")}>
-          {signed(row.change)}
+          <Amount v={row.change} sign />
         </span>
-        {row.bet ? <span className="text-muted-foreground tabular text-[11px]">bet {credits(row.bet)}</span> : null}
+        {row.bet ? <span className="text-muted-foreground tabular text-[11px]">bet <Amount v={row.bet} /></span> : null}
         {row.balance !== null ? (
-          <span className="text-muted-foreground tabular text-[11px]">balance {creditsUpTo999T(row.balance)}</span>
+          <span className="text-muted-foreground tabular text-[11px]">balance <Amount v={row.balance} /></span>
         ) : null}
       </span>
     </div>

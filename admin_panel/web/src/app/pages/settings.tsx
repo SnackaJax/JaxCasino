@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { compact, credits, gameName, parseAmount } from "@/app/format"
+import { Amount } from "@/app/amount"
+import { compact, gameName, parseAmount } from "@/app/format"
 import { cn } from "@/lib/utils"
 import { useState } from "react"
 
@@ -270,7 +271,7 @@ function RouletteCard({ data, busy, onChange }: {
         <p className="text-muted-foreground text-sm">
           {max ? (
             <>
-              Now {credits(max)}: a straight up takes up to {compact(Math.floor(max / 35))}, a split{" "}
+              Now <Amount v={max} />: a straight up takes up to {compact(Math.floor(max / 35))}, a split{" "}
               {compact(Math.floor(max / 17))}, a dozen {compact(Math.floor(max / 2))} and red or black {compact(max)}.
             </>
           ) : (

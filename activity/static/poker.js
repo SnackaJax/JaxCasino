@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // fmt: exact for any size (big balances arrive as strings of digits)
-import { fmt, num, minus, BIG_UNITS, huge } from './money.js';
+import { fmt, num, minus, BIG_UNITS, huge, stepTable } from './money.js';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BUY_INS = [100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];   // if the server sends none
 // casino chips: value, colour, edge spots, text (the same set as blackjack.js), up to 10B for the high-stakes tables
@@ -198,8 +198,7 @@ function setupForm() {
     seatsWanted = Number(b.dataset.n); sfx.click(); renderForm();
   }));
   const step = (d) => {
-    const i = clamp(ok.indexOf(buyIn) + d, 0, ok.length - 1);
-    buyIn = ok[i]; sfx.click(); renderForm();
+    buyIn = stepTable(ok, buyIn, d, balance); sfx.click(); renderForm();
   };
   $('buyUp').addEventListener('click', () => step(1));
   $('buyDown').addEventListener('click', () => step(-1));
@@ -1034,13 +1033,13 @@ export function winSpeech(st, ev) {
   if (!pays.length) return '';
   if (ev.uncontested) return `${name(pays[0].seat)} wins ${speakAmount(pays[0].amount)}. Everyone else folded.`;
   if (new Set(pays.map((p) => p.pot)).size === 1 && pays.length > 1) {
-    const each = Math.min(...pays.map((p) => p.amount));
+    const each = Math.min(...pays.map((p) => num(p.amount)));
     return `${list(pays.map((p) => name(p.seat)))} split the pot with ${pays[0].hand}, ${speakAmount(each)} each.`;
   }
   const bySeat = new Map();
-  for (const p of pays) {
+  for (const p of pays) {   // num(): big amounts come as text, which + would glue together
     const w = bySeat.get(p.seat) || { amount: 0, hand: p.hand, split: false };
-    w.amount += p.amount; w.split = w.split || p.split;
+    w.amount += num(p.amount); w.split = w.split || p.split;
     bySeat.set(p.seat, w);
   }
   return [...bySeat].map(([i, w]) => `${name(i)} wins ${speakAmount(w.amount)}${w.hand ? ` with ${w.hand}` : ''}`

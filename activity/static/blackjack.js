@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // fmt: exact for any size (big balances arrive as strings of digits)
-import { fmt, num, minus, BIG_UNITS, huge } from './money.js';
+import { fmt, num, minus, BIG_UNITS, huge, stepTable } from './money.js';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MIN_BETS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];   // if the server sends none
 // casino chips: value, colour, edge spots, text
@@ -279,9 +279,7 @@ function setupForm() {
     seatsWanted = Number(b.dataset.n); sfx.click(); renderForm();
   }));
   const step = (d) => {
-    const ok = tiers();
-    const i = clamp(ok.indexOf(minBet) + d, 0, ok.length - 1);
-    minBet = ok[i]; sfx.click(); renderForm();
+    minBet = stepTable(tiers(), minBet, d, balance); sfx.click(); renderForm();
   };
   $('minUp').addEventListener('click', () => step(1));
   $('minDown').addEventListener('click', () => step(-1));

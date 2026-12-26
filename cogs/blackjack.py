@@ -25,7 +25,7 @@ RESHUFFLE_AT = 0.25   # a fresh shoe once fewer than this share of its cards are
 # Chance that the dealer's face-up card is a 10-value card (10, J, Q, K). A fair shoe gives 4/13 ≈ 30.8%;
 # this is lowered on purpose so the dealer starts strong less often. The hole card and every later card
 # are dealt normally from the shoe.
-DEALER_TEN_CHANCE = 0.20
+DEALER_TEN_CHANCE = 0.15
 
 
 LOSE = "Lose ❌"

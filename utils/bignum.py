@@ -36,6 +36,12 @@ _DIGITS = re.compile(r"-?\d+")
 SUFFIXES = [("k", 3), ("M", 6), ("B", 9), ("T", 12), ("Qa", 15), ("Qi", 18), ("Sx", 21), ("Sp", 24),
             ("Oc", 27), ("No", 30), ("Dc", 33), ("Ud", 36), ("Dd", 39), ("Td", 42), ("Qad", 45), ("Qid", 48),
             ("Sxd", 51), ("Spd", 54), ("Ocd", 57), ("Nod", 60), ("Vg", 63)]
+# what each one stands for (/help shows them)
+SUFFIX_NAMES = {"k": "thousand", "M": "million", "B": "billion", "T": "trillion", "Qa": "quadrillion",
+                "Qi": "quintillion", "Sx": "sextillion", "Sp": "septillion", "Oc": "octillion", "No": "nonillion",
+                "Dc": "decillion", "Ud": "undecillion", "Dd": "duodecillion", "Td": "tredecillion",
+                "Qad": "quattuordecillion", "Qid": "quindecillion", "Sxd": "sexdecillion", "Spd": "septendecillion",
+                "Ocd": "octodecillion", "Nod": "novemdecillion", "Vg": "vigintillion"}
 _PARSE_SUFFIXES = {s.lower(): e for s, e in SUFFIXES}
 
 

@@ -9,7 +9,7 @@ from discord.ext import commands
 import config
 from utils.economy import BetError, fmt, parse_amount, send_error
 from utils.restart import send_panel
-from utils.bignum import credits_text, short
+from utils.bignum import SUFFIX_NAMES, SUFFIXES, credits_text, short
 from utils.checks import is_admin
 from utils.views import BaseView
 
@@ -53,6 +53,18 @@ def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Com
     return out
 
 
+def suffix_help() -> str:
+    """The "Big numbers" page of /help: every suffix with its name and its number of zeros."""
+    rows = "\n".join(f"{s:<7}{SUFFIX_NAMES[s]:<19}{zeros:>5}" for s, zeros in SUFFIXES)
+    last, zeros = SUFFIXES[-1]
+    return ("Very large amounts are shortened to a number and a suffix: **453Ud** is 453 undecillion, "
+            "a 453 with 36 zeros behind it. Each suffix is 1,000 times the one before it.\n"
+            f"```\n{'Suffix':<7}{'Name':<19}{'Zeros':>5}\n{rows}\n```\n"
+            "You can type them wherever you enter an amount, in capitals or not: `2.5k`, `10qa`, `1.2ud`.\n"
+            f"From 1,000{last} on, amounts look like `1.23e{zeros + 3}`: "
+            f"1.23 with the decimal point moved {zeros + 3} places to the right.")
+
+
 RANKS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
 
@@ -89,6 +101,7 @@ class HelpView(BaseView):
         options = [discord.SelectOption(label="Common commands", value="home", emoji="⭐", default=True)]
         options += [discord.SelectOption(label=title, value=key, emoji=emoji)
                     for key, (emoji, title, _, _) in self.pages.items()]
+        options.append(discord.SelectOption(label="Big numbers", value="numbers", emoji="🔢"))
         if self.other:
             options.append(discord.SelectOption(label="More commands", value="other", emoji="🧩"))
         if admin:
@@ -116,8 +129,12 @@ class HelpView(BaseView):
             embed.description = (
                 f"New players start with {fmt(config.STARTING_BALANCE)}. "
                 f"Minimum bet is {fmt(config.MIN_BET)}. Bet any whole amount (like `1234`), "
-                f"or use a shortcut: `2.5k`, `1m`, `half`, `quarter`, `1/3`, `all`.\n"
+                f"or use a shortcut: `2.5k`, `1m`, `half`, `quarter`, `1/3`, `all`. "
+                f"What `Qa`, `Dc` and `Ud` mean is under **Big numbers** in the menu.\n"
                 f"Broke? `/restart` gives you {fmt(config.RESTART_AMOUNT)}.\n\n" + self.lines(HELP_HOME))
+        elif key == "numbers":
+            embed.title = "🔢 Big numbers"
+            embed.description = suffix_help()
         elif key == "other":
             embed.title = "🧩 More commands"
             embed.description = self.lines(self.other)

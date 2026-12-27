@@ -237,6 +237,13 @@ export type PlayerDetail = {
 /** A player's balance between two unix times, as [ts, balance] points. */
 export type BalanceWindow = { from: number; to: number; points: [number, number][] }
 
+/** A player's rounds per game between two unix times (won: paid more than the bet, even: exactly the bet). */
+export type PlayerResults = {
+  from: number
+  to: number
+  games: { game: string; plays: number; wins: number; losses: number; even: number; wagered: number; paid: number; net: number }[]
+}
+
 export type ActivityRow = {
   id: string
   ts: number

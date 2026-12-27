@@ -346,6 +346,22 @@ async def games(db: Database, guild_id: int, period: str) -> dict:
 
 
 # ------------------------------------------------------------------ player extras
+async def player_results(db: Database, guild_id: int, user_id: int, start: float, end: float) -> list[dict]:
+    """How a player's rounds ended per game from `start` to `end` (unix times), most played first. A round that paid
+    more than its bet is won, less is lost, the same is even. Counts from their last stats reset, like their page."""
+    rows = await _all(db, f"""SELECT game, SUM(CASE WHEN wagered>0 THEN 1 ELSE 0 END) AS plays,
+                                    SUM(CASE WHEN big_cmp(payout, wagered) > 0 THEN 1 ELSE 0 END) AS wins,
+                                    SUM(CASE WHEN big_cmp(payout, wagered) = 0 THEN 1 ELSE 0 END) AS even,
+                                    SUM(wagered) AS wagered, SUM(payout) AS paid,
+                                    big_sub(SUM(payout), SUM(wagered)) AS net
+                             FROM game_log WHERE guild_id=? AND user_id=? AND ts>=? AND ts<=?
+                             AND {after_stats_reset("game_log")} GROUP BY game""", (guild_id, user_id, start, end))
+    for r in rows:
+        # a lottery prize has a row of its own (without a bet), so its ticket mustn't count as lost too
+        r["losses"] = max(0, r["plays"] - r["wins"] - r["even"])
+    return sorted(rows, key=lambda r: (-r["plays"], r["game"]))
+
+
 async def player_extras(db: Database, guild_id: int, user_id: int) -> dict:
     args = (guild_id, user_id)
     heat = await _all(db, f"""SELECT (CAST(strftime('%w', ts, 'unixepoch', 'localtime') AS INTEGER) + 6) % 7 AS dow,

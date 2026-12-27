@@ -5,6 +5,7 @@ import { PencilSimpleIcon } from "@phosphor-icons/react"
 import { api, ApiError, type Player, type PlayerDetail } from "@/app/api"
 import { BalanceChart } from "@/app/balance-chart"
 import { PlayerDaily, PlayerHeatmap, PlayerHistory, PlayerMix, usePlayerInsights } from "@/app/player-insights"
+import { PlayerWinLoss } from "@/app/player-winloss"
 import { ResetStats } from "@/app/reset-stats"
 import { Amount } from "@/app/amount"
 import { ago, compact, credits, duration, moneyName, pct, signed, signedUpTo999T } from "@/app/format"
@@ -80,6 +81,7 @@ function PlayerSheetBody({ guildId, player, onEdit }: { guildId: string; player:
       </div>
 
       <BalanceChart guildId={guildId} playerId={player.id} />
+      <PlayerWinLoss guildId={guildId} playerId={player.id} statsReset={player.stats_reset} />
       <PlayerDaily d={extra} />
 
       <section className="grid grid-cols-3 gap-2">

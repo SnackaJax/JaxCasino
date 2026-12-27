@@ -7,6 +7,7 @@ import { useDragZoom, ZOOM_HINT } from "@/app/drag-zoom"
 import { Amount } from "@/app/amount"
 import { compact } from "@/app/format"
 import { LogToggle, logAxis, useLogScale } from "@/app/log-scale"
+import { DAY, DEFAULT_RANGE, RANGES, type Range } from "@/app/time-ranges"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -14,24 +15,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 const config = { balance: { label: "Balance", color: "var(--chart-1)" } } satisfies ChartConfig
 
-const HOUR = 3600
-const DAY = 24 * HOUR
-const RANGES = [
-  { value: "1h", label: "1 hour", seconds: HOUR },
-  { value: "8h", label: "8 hours", seconds: 8 * HOUR },
-  { value: "24h", label: "24 hours", seconds: DAY },
-  { value: "3d", label: "3 days", seconds: 3 * DAY },
-  { value: "1w", label: "Week", seconds: 7 * DAY },
-  { value: "1m", label: "Month", seconds: 30 * DAY },
-  { value: "1y", label: "Year", seconds: 365 * DAY },
-  { value: "all", label: "All time", seconds: 0 },
-] as const
-type Range = (typeof RANGES)[number]["value"]
 const Y_AXIS = 44          // px: the value axis on the left
 const RIGHT_MARGIN = 8     // px: room on the right of the line
-
-/** Every player's chart opens on the last 24 hours. */
-const DEFAULT_RANGE: Range = "24h"
 
 /** Time labels that suit how much time is on screen. */
 function tickLabel(ms: number, span: number) {

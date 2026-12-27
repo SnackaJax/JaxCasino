@@ -558,6 +558,16 @@ class AdminPanel:
             points = await queries.balance_window(db, gid, uid, start, end)
         return json_response({"from": start, "to": end, "points": points})
 
+    async def player_results(self, request: web.Request) -> web.Response:
+        """A player's won, lost and even rounds per game, ?from=&to= (unix times)."""
+        gid, uid = self.guild_arg(request), self.user_arg(request)
+        start, end = self.window_arg(request)
+        async with self.stats.open() as db:
+            if not await queries.player_exists(db, gid, uid):
+                raise web.HTTPNotFound(text="no such player")
+            games = await insights.player_results(db, gid, uid, start, end)
+        return json_response({"from": start, "to": end, "games": games})
+
     async def give_crux(self, request: web.Request) -> web.Response:
         """Puts a player on a crux from the panel, the same break /crux gives. {guild, duration}. A running crux
         gets the new end time, longer or shorter."""
@@ -903,6 +913,7 @@ class AdminPanel:
         r.add_get("/api/players/{user_id}", self.player)
         r.add_get("/api/players/{user_id}/history", self.player_history)
         r.add_get("/api/players/{user_id}/insights", self.player_insights)
+        r.add_get("/api/players/{user_id}/results", self.player_results)
         r.add_get("/api/insights", self.insights)
         r.add_get("/api/games", self.games)
         r.add_post("/api/players/{user_id}/balance", self.edit_balance)

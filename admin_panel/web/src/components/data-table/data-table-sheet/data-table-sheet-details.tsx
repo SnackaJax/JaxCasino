@@ -93,10 +93,13 @@ export function DataTableSheetDetails({
       if (!selectedRowKey) return;
 
       // REMINDER: prevent dropdown navigation inside of sheet to change row selection
+      // (menus, selects and fields such as a date use the arrow keys themselves)
       const activeElement = document.activeElement;
-      const isMenuActive = activeElement?.closest('[role="menu"]');
+      const usesArrows = activeElement?.closest(
+        '[role="menu"], [role="listbox"], [role="combobox"], input, textarea',
+      );
 
-      if (isMenuActive) return;
+      if (usesArrows) return;
 
       if (e.key === "ArrowUp") {
         e.preventDefault();

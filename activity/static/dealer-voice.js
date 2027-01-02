@@ -152,17 +152,11 @@ export function speakName(name) {
   const clean = String(name || '').replace(/[^\p{L}\p{N}' .-]/gu, ' ').replace(/\s+/g, ' ').trim();
   return clean.split(' ').slice(0, 3).join(' ') || 'player';
 }
-// the short names on screen (453Ud) as the words they stand for; same list as SUFFIX_NAMES in utils/bignum.py
-const UNIT_WORDS = {
-  Qa: 'quadrillion', Qi: 'quintillion', Sx: 'sextillion', Sp: 'septillion', Oc: 'octillion', No: 'nonillion',
-  Dc: 'decillion', Ud: 'undecillion', Dd: 'duodecillion', Td: 'tredecillion', Qad: 'quattuordecillion',
-  Qid: 'quindecillion', Sxd: 'sexdecillion', Spd: 'septendecillion', Ocd: 'octodecillion', Nod: 'novemdecillion',
-  Vg: 'vigintillion',
-};
-const SPOKEN_UNITS = [...BIG_UNITS.map(([d, u]) => [d, UNIT_WORDS[u]]), [1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million']];
+// the short names on screen (453Ud) as the words they stand for
+const SPOKEN_UNITS = [...BIG_UNITS.map(([d, , name]) => [d, name]), [1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million']];
 // amounts as words the voice reads well, with at most 2 decimals: 1,250 / 2.5 million / 45.25 billion / 453 undecillion
 export function speakAmount(v) {
-  const big = huge(v);   // past the last name: 1.23e70
+  const big = huge(v);   // past the last name: 1.23e310
   if (big) return big.replace('e', ' times ten to the power of ');
   const n = Math.round(num(v));
   const i = SPOKEN_UNITS.findIndex(([d]) => n >= d);

@@ -9,7 +9,7 @@ from discord.ext import commands
 import config
 from utils.economy import BetError, fmt, parse_amount, send_error
 from utils.restart import send_panel
-from utils.bignum import SUFFIX_NAMES, SUFFIXES, credits_text, short
+from utils.bignum import SUFFIX_NAMES, SUFFIX_ONES, SUFFIX_TENS, SUFFIXES, credits_text, short
 from utils.checks import is_admin
 from utils.views import BaseView
 
@@ -54,12 +54,17 @@ def _help_commands(tree: app_commands.CommandTree) -> dict[str, app_commands.Com
 
 
 def suffix_help() -> str:
-    """The "Big numbers" page of /help: every suffix with its name and its number of zeros."""
-    rows = "\n".join(f"{s:<7}{SUFFIX_NAMES[s]:<19}{zeros:>5}" for s, zeros in SUFFIXES)
+    """The "Big numbers" page of /help: the suffixes with their names and numbers of zeros. Past Vg only every tenth,
+    and how the ones in between are made: all 101 would hardly fit in an embed (4,096 characters)."""
+    tens = {s for s, _ in SUFFIX_TENS}
+    rows = "\n".join(f"{s:<7}{SUFFIX_NAMES[s]:<19}{zeros:>5}" for s, zeros in SUFFIXES if zeros <= 63 or s in tens)
+    ones = ", ".join(f"{s} {3 * i}" for i, (s, _) in enumerate(SUFFIX_ONES, 1))
     last, zeros = SUFFIXES[-1]
     return ("Very large amounts are shortened to a number and a suffix: **453Ud** is 453 undecillion, "
             "a 453 with 36 zeros behind it. Each suffix is 1,000 times the one before it.\n"
             f"```\n{'Suffix':<7}{'Name':<19}{'Zeros':>5}\n{rows}\n```\n"
+            "From Vg on, the nine suffixes between two rows put a letter or two in front, which adds zeros: "
+            f"{ones}. So **Uvg** (unvigintillion) has 63 + 3 = 66 zeros, and **Qatg** has 93 + 12 = 105.\n"
             "You can type them wherever you enter an amount, in capitals or not: `2.5k`, `10qa`, `1.2ud`.\n"
             f"From 1,000{last} on, amounts look like `1.23e{zeros + 3}`: "
             f"1.23 with the decimal point moved {zeros + 3} places to the right.")

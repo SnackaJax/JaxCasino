@@ -31,7 +31,8 @@ _DIGITS = re.compile(r"-?\d+")
 # Short forms, smallest first. k/M/B/T as before; then quadrillion (Qa), quintillion (Qi), sextillion (Sx),
 # septillion (Sp), octillion (Oc), nonillion (No), decillion (Dc), undecillion (Ud), duodecillion (Dd), tredecillion
 # (Td), quattuordecillion (Qad), quindecillion (Qid), sexdecillion (Sxd), septendecillion (Spd), octodecillion (Ocd),
-# novemdecillion (Nod) and vigintillion (Vg). Beyond that, short() uses e-notation.
+# novemdecillion (Nod) and vigintillion (Vg). From there on they're put together below, up to centillion (Ce, 1e303);
+# from 1e306 short() uses e-notation (a JavaScript number ends at 1.8e308).
 # The same list is in activity/static/money.js and admin_panel/web/src/app/format.ts.
 SUFFIXES = [("k", 3), ("M", 6), ("B", 9), ("T", 12), ("Qa", 15), ("Qi", 18), ("Sx", 21), ("Sp", 24),
             ("Oc", 27), ("No", 30), ("Dc", 33), ("Ud", 36), ("Dd", 39), ("Td", 42), ("Qad", 45), ("Qid", 48),
@@ -42,6 +43,17 @@ SUFFIX_NAMES = {"k": "thousand", "M": "million", "B": "billion", "T": "trillion"
                 "Dc": "decillion", "Ud": "undecillion", "Dd": "duodecillion", "Td": "tredecillion",
                 "Qad": "quattuordecillion", "Qid": "quindecillion", "Sxd": "sexdecillion", "Spd": "septendecillion",
                 "Ocd": "octodecillion", "Nod": "novemdecillion", "Vg": "vigintillion"}
+# Past vigintillion: every ten names there's a new one (Tg = trigintillion, 1e93), and the nine after it put a 1 to 9 in
+# front of it, as Ud to Nod do with Dc: Uvg = unvigintillion (1e66), Dvg = duovigintillion ... Nonog (1e300), Ce.
+SUFFIX_TENS = [("Vg", "vigintillion"), ("Tg", "trigintillion"), ("Qag", "quadragintillion"),
+               ("Qig", "quinquagintillion"), ("Sxg", "sexagintillion"), ("Spg", "septuagintillion"),
+               ("Ocg", "octogintillion"), ("Nog", "nonagintillion"), ("Ce", "centillion")]
+SUFFIX_ONES = [("U", "un"), ("D", "duo"), ("T", "tre"), ("Qa", "quattuor"), ("Qi", "quin"), ("Sx", "sex"),
+               ("Sp", "septen"), ("Oc", "octo"), ("No", "novem")]
+for _s, _name in [(one + ten.lower() if one else ten, n + name)
+                  for ten, name in SUFFIX_TENS for one, n in [("", "")] + SUFFIX_ONES][1:81]:   # after Vg, up to Ce
+    SUFFIXES.append((_s, SUFFIXES[-1][1] + 3))
+    SUFFIX_NAMES[_s] = _name
 _PARSE_SUFFIXES = {s.lower(): e for s, e in SUFFIXES}
 
 
@@ -352,13 +364,13 @@ def tagged_dumps(obj, **kwargs) -> str:
 
 # ------------------------------------------------------------------ text
 def short(n: int, digits: int = 2) -> str:
-    """2.5k, 9.08M, 1.2B, 3.4T, 5.6Qa, 2.1Qi ... up to Vg (1e63), then 1.23e66. Below 1,000 in full."""
+    """2.5k, 9.08M, 1.2B, 3.4T, 5.6Qa, 2.1Qi ... up to Ce (1e303), then 1.23e306. Below 1,000 in full."""
     n = int(n)
     sign, a = ("-" if n < 0 else ""), abs(n)
     if a < 1000:
         return f"{n:,}"
     exp = len(str(a)) - 1
-    if exp >= SUFFIXES[-1][1] + 3:   # 1e66 and up
+    if exp >= SUFFIXES[-1][1] + 3:   # 1e306 and up
         m = float(Fraction(a, 10 ** exp))
         return f"{sign}{f'{m:.{digits}f}'.rstrip('0').rstrip('.')}e{exp}"
     i = max(k for k, (_, e) in enumerate(SUFFIXES) if e <= exp)
@@ -399,7 +411,7 @@ def parse_decimal(s: str) -> Decimal | None:
             s = s.replace(",", ".")
         else:
             return None
-    m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)(?:e(\d{1,4}))?([a-z]{0,3})", s)
+    m = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)(?:e(\d{1,4}))?([a-z]{0,5})", s)
     if not m or (m[3] and m[3] not in _PARSE_SUFFIXES):
         return None
     try:
